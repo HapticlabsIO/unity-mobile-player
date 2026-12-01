@@ -59,6 +59,15 @@ namespace Hapticlabs.Player
                 return null;
             }
         }
+
+        /// <summary>
+        /// Starts playback through one of the Android player's methods that return a function aborting the playback.
+        /// Unity matches Java methods by return type too, so these must be called with one; the abort function is not kept.
+        /// </summary>
+        private void StartPlayback(string methodName, string path, CompletionCallback onCompletion)
+        {
+            using (hapticlabsPlayer.Call<AndroidJavaObject>(methodName, path, new PlayCallback(onCompletion))) { }
+        }
 #endif
 
         private HapticlabsService()
@@ -132,7 +141,7 @@ namespace Hapticlabs.Player
 		{
 			try
 			{
-                hapticlabsPlayer.Call("play", hacPath, new PlayCallback(onCompletion));
+                StartPlayback("play", hacPath, onCompletion);
 			}
 			catch (Exception e)
 			{
@@ -219,7 +228,7 @@ namespace Hapticlabs.Player
         {
             try
             {
-                hapticlabsPlayer.Call("playHAC", hacPath, new PlayCallback(onCompletion));
+                StartPlayback("playHAC", hacPath, onCompletion);
             }
             catch (Exception e)
             {

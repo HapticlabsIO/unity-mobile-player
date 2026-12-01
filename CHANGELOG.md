@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-01
+
+- Update the iOS dependency to HapticlabsPlayer 0.2.2: patterns play on the advanced player, so the parameter curves of Hapticlabs Studio's exports keep applying on newer iPhones
+- Update the Android library to version 1.0.0. Android builds must now target API level 36 or later
+
 ## [0.1.2] - 2026-02-04
 
 - Update the Android library to version 0.6.3
