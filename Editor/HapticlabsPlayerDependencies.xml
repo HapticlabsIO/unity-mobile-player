@@ -2,7 +2,4 @@
     <androidPackages>
         <androidPackage spec="io.hapticlabs:hapticlabsplayer:1.0.0" />
     </androidPackages>
-    <iosPods>
-        <iosPod name="HapticlabsPlayer" version="~> 0.2.2" />
-    </iosPods>
 </dependencies>
