@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-#import "HapticlabsPlayer-Swift.h"
+#import <UnityFramework/UnityFramework-Swift.h>
 
 static HapticlabsPlayer *hapticlabsPlayer = nil;
 

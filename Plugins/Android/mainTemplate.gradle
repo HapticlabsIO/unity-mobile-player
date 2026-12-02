@@ -6,7 +6,7 @@ apply from: '../shared/common.gradle'
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
 // Android Resolver Dependencies Start
-    implementation 'io.hapticlabs:hapticlabsplayer:0.6.2' // Editor/HapticlabsPlayerDependencies.xml:3
+    implementation 'io.hapticlabs:hapticlabsplayer:1.0.0' // Editor/HapticlabsPlayerDependencies.xml:3
 // Android Resolver Dependencies End
 **DEPS**}
 
