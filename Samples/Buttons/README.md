@@ -24,7 +24,7 @@ The custom haptics sample requires custom haptic files to be present in your pro
 ### 2. Reference StreamingAssets in Scripts
 
 - In the sample scene, button scripts reference custom haptic files by their relative path within `Assets/StreamingAssets`.
-- When you first import the sample, the Custom Haptics button does not reference any haptic files (so it won't create any haptics). Select `AndroidSamples/Button.hac` for Android, and `iosSamples/Button.ahap` for iOS.
+- When you first import the sample, the Custom Haptics button does not reference any haptic files (so it won't create any haptics), and a warning points here. Select `AndroidSamples/Button.hac` for Android, and `iOSSamples/Button.ahap` for iOS. The warning disappears once the path for the platform the app runs on is set.
 - Feel free to try out the other provided haptic files. Once you are ready to create your own custom haptic effects, visit [https://www.hapticlabs.io/mobile](https://www.hapticlabs.io/mobile).
 
 ## Build Settings
