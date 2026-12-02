@@ -7,8 +7,8 @@ Unity package `io.hapticlabs.unityplayer` that plays Hapticlabs Studio's exports
 - `Runtime/Scripts/Service.cs`: `HapticlabsService` calls the Android library through JNI and the iOS bridge through `DllImport`. `Custom.cs` and `BuiltIn.cs` are MonoBehaviours on top of it.
 - `Plugins/iOS/HapticlabsPlayer.swift` is a copy of swift-hapticlabs-player's source, whose version is in its first line: update it with `Tools~/vendor-hapticlabs-player.sh <version>`, never by hand. Unity compiles it into `UnityFramework`, and `Plugins/iOS/HapticlabsBridge.mm` calls its `@objc` API through `UnityFramework-Swift.h`.
 - `Editor/HapticlabsPlayerDependencies.xml` declares the Android library for the External Dependency Manager. `Plugins/Android/mainTemplate.gradle` is what its Android Resolver generated.
-- `Samples/Buttons` is the sample scene with its scripts (`Scripts/`, own assembly) and haptic files. Its Custom button ships without paths on purpose (see Gotchas); a warning covers it until `HideWhenPathSet` hides it.
-- `Tests/Editor` has the EditMode tests, which only run where the package is in the project's `testables` (`"testables": ["io.hapticlabs.unityplayer"]` in `Packages/manifest.json`): `Unity -batchmode -nographics -projectPath <project> -runTests -testPlatform EditMode -testResults <file>.xml`.
+- `Samples/Buttons` is the sample scene with its scripts (`Scripts/`, own assembly) and haptic files. Its Custom button ships without paths on purpose (see Gotchas); a warning covers it until `HideWhenPathSet` hides it. The scene needs Unity UI and the Input System in the project (its README lists them); `package.json` deliberately declares neither, so as not to force them on every user.
+- `Tests/Editor` has the EditMode tests, which only run where the package is in the project's `testables` (`"testables": ["io.hapticlabs.unityplayer"]` in `Packages/manifest.json`) and the project has `com.unity.test-framework`: `Unity -batchmode -nographics -projectPath <project> -runTests -testPlatform EditMode -testResults <file>.xml`.
 
 ## Releasing
 
