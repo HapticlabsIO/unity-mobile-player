@@ -1,10 +1,9 @@
-
 using UnityEngine;
 using System;
-using AOT;
 using System.Threading;
-using System.Collections.Concurrent;
 #if UNITY_IOS && !UNITY_EDITOR
+using AOT;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 #endif
 
@@ -32,23 +31,220 @@ namespace Hapticlabs.Player
         Tick
     };
 
+    /// <summary>
+    /// How a file plays. The scales and the offset change the haptics, and <see cref="DurationScale"/> stretches
+    /// the audio of the file's media along with them.
+    /// </summary>
+    public sealed class PlaybackOptions
+    {
+        /// <summary>
+        /// The playback method to load for, as a haptic support level from 0 to 4, such as 3 to always play OGGs.
+        /// -1 for the device's level. Only applies on Android.
+        /// </summary>
+        public int HapticSupportLevel = -1;
+
+        /// <summary>
+        /// Where to start playing, in seconds after the start, in the playback's time, where
+        /// <see cref="DurationScale"/> stretched the haptics and the audio. Haptics and audio that started before
+        /// then play from there on, except transients, which can't start part-way through. 0 or more.
+        /// </summary>
+        public double Seek = 0;
+
+        /// <summary>What to multiply the intensity of the haptics with, up to full scale. 0 or more.</summary>
+        public double AmplitudeScale = 1;
+
+        /// <summary>What to add to the sharpness of the haptics, from -1 to 1. It stays from 0 to 1.</summary>
+        public double FrequencyOffset = 0;
+
+        /// <summary>
+        /// What to multiply the durations of the haptics with, such as 2 to play them half as fast. More than 0.
+        /// Transients stay transients. Stretches the media's audio too, by 0.5 to 2.
+        /// </summary>
+        public double DurationScale = 1;
+
+        /// <summary>
+        /// Whether pulses play as the device's primitives on haptic support levels 1, 2 and 4, which is crisper,
+        /// but silences the other haptics around each pulse for about a tenth of a second. Only applies on Android.
+        /// </summary>
+        public bool AccuratePulses = false;
+
+        /// <summary>The volume of the media's audio, from 0 for silence to 1 for the volume the file sets.</summary>
+        public double AudioVolume = 1;
+
+        /// <summary>Throws an <see cref="ArgumentOutOfRangeException"/> for a value outside of its range.</summary>
+        public void Validate()
+        {
+            if (HapticSupportLevel < -1 || HapticSupportLevel > 4)
+                throw new ArgumentOutOfRangeException(nameof(HapticSupportLevel), HapticSupportLevel, "must be 0 to 4, or -1 for the device's");
+            if (!(Seek >= 0) || double.IsInfinity(Seek))
+                throw new ArgumentOutOfRangeException(nameof(Seek), Seek, "must be 0 or more");
+            if (!(AmplitudeScale >= 0) || double.IsInfinity(AmplitudeScale))
+                throw new ArgumentOutOfRangeException(nameof(AmplitudeScale), AmplitudeScale, "must be 0 or more");
+            if (!(FrequencyOffset >= -1 && FrequencyOffset <= 1))
+                throw new ArgumentOutOfRangeException(nameof(FrequencyOffset), FrequencyOffset, "must be from -1 to 1");
+            if (!(DurationScale > 0) || double.IsInfinity(DurationScale))
+                throw new ArgumentOutOfRangeException(nameof(DurationScale), DurationScale, "must be more than 0");
+            if (!(AudioVolume >= 0 && AudioVolume <= 1))
+                throw new ArgumentOutOfRangeException(nameof(AudioVolume), AudioVolume, "must be from 0 to 1");
+        }
+    }
+
+    /// <summary>What a haptic file plays.</summary>
+    public sealed class HapticMetadata
+    {
+        /// <summary>
+        /// The media the file links to, each as an http(s) URL, an absolute path in the filesystem or a path in
+        /// the app's assets (Android) or main bundle (iOS). Empty if it links none.
+        /// </summary>
+        public string[] MediaPaths;
+
+        /// <summary>
+        /// How long the file plays: until both its haptics and its media end. Null if its haptics repeat forever.
+        /// </summary>
+        public TimeSpan? Duration;
+
+        /// <summary>Whether any of the media has audio.</summary>
+        public bool ReferencesAudio;
+
+        /// <summary>Whether any of the media has video.</summary>
+        public bool ReferencesVideo;
+
+        /// <summary>
+        /// Reads the metadata as the native players report it: the media paths one per line, and the duration in
+        /// seconds, or -1 if the haptics repeat forever.
+        /// </summary>
+        internal static HapticMetadata Of(string mediaPaths, double durationSeconds, bool referencesAudio, bool referencesVideo)
+        {
+            return new HapticMetadata
+            {
+                MediaPaths = string.IsNullOrEmpty(mediaPaths) ? new string[0] : mediaPaths.Split('\n'),
+                Duration = durationSeconds < 0 ? (TimeSpan?)null : TimeSpan.FromSeconds(durationSeconds),
+                ReferencesAudio = referencesAudio,
+                ReferencesVideo = referencesVideo,
+            };
+        }
+    }
+
+    /// <summary>A playback of a haptic file, which completes when it's complete or aborted.</summary>
+    public sealed class HapticPlayback
+    {
+        private readonly Action abort;
+
+        /// <summary>Whether the playback is complete or aborted.</summary>
+        public bool IsComplete { get; private set; }
+
+        internal HapticPlayback(Action abort)
+        {
+            this.abort = abort;
+        }
+
+        /// <summary>A playback that is complete already, of a file that plays nothing.</summary>
+        internal static HapticPlayback Completed()
+        {
+            return new HapticPlayback(null) { IsComplete = true };
+        }
+
+        internal void Complete()
+        {
+            IsComplete = true;
+        }
+
+        /// <summary>
+        /// Aborts the playback, which completes it. Does nothing once it's complete, or for the deprecated
+        /// formats.
+        /// </summary>
+        public void Abort()
+        {
+            if (!IsComplete)
+            {
+                abort?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Plays Hapticlabs Studio's exports: AHAP files on both platforms and vibration XML files on Android, through
+    /// the haptics engine, which mixes the haptics of the files playing together, plays the audio of the media
+    /// they link, and caches what it renders on disk; and the deprecated HLA, HAC and OGG formats on Android.
+    /// Callbacks are called on Unity's main thread.
+    /// </summary>
     public class HapticlabsService
     {
         public delegate void CompletionCallback();
         public delegate void FailureCallback(string errorMessage);
+        /// <summary>Gets what a file plays, or null if it can't be read.</summary>
+        public delegate void MetadataCallback(HapticMetadata metadata);
 
         private static HapticlabsService _instance;
         public static HapticlabsService Instance => _instance ?? (_instance = new HapticlabsService());
 
+        private static readonly PlaybackOptions DefaultOptions = new PlaybackOptions();
+
+        /// <summary>Unity's main thread, which the service is first used on, and which the callbacks run on</summary>
+        private readonly SynchronizationContext unityThread = SynchronizationContext.Current;
+
+        private int nextPlaybackId = 0;
+
+        /// <summary>Runs <paramref name="action"/> on Unity's main thread, where the players call back from other threads.</summary>
+        private void OnUnityThread(Action action)
+        {
+            if (action == null) return;
+            if (unityThread == null) action();
+            else unityThread.Post(_ => action(), null);
+        }
+
+        private int NextPlaybackId()
+        {
+            return Interlocked.Increment(ref nextPlaybackId);
+        }
+
+        /// <summary>
+        /// The format the haptics engine plays a file as on Android, by its extension: "ahap" or "xml", or null
+        /// for the deprecated formats, OGG files and directories.
+        /// </summary>
+        public static string AndroidFormatOf(string path)
+        {
+            switch (ExtensionOf(path))
+            {
+                case "ahap": return "ahap";
+                case "xml": return "xml";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// The path the service plays a file of Assets/StreamingAssets from, on the platform the app runs on: under
+        /// Data/Raw in the iOS app's main bundle, and unchanged in the Android app's assets, and elsewhere.
+        /// </summary>
+        public static string StreamingAssetsPath(string streamingAssetsPath)
+        {
+            if (string.IsNullOrEmpty(streamingAssetsPath) || Application.platform != RuntimePlatform.IPhonePlayer)
+            {
+                return streamingAssetsPath;
+            }
+            return "Data/Raw/" + streamingAssetsPath;
+        }
+
+        /// <summary>The extension of <paramref name="path"/> in lower case, or an empty string without one.</summary>
+        private static string ExtensionOf(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            int dot = path.LastIndexOf('.');
+            return dot <= path.LastIndexOf('/') ? "" : path.Substring(dot + 1).ToLowerInvariant();
+        }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
         private AndroidJavaObject hapticlabsPlayer;
+        private AndroidJavaObject activity;
+        /// <summary>The engine's players, through the package's Java helper (Plugins/Android/HapticlabsEnginePlayers.java)</summary>
+        private readonly AndroidJavaClass enginePlayers = new AndroidJavaClass("io.hapticlabs.unityplayer.HapticlabsEnginePlayers");
 
-        // Callback proxy for Kotlin Function
+        // Callback proxy for the deprecated player's Kotlin Function0
         private class PlayCallback : AndroidJavaProxy
         {
-            private CompletionCallback completionCallback;
+            private readonly Action completionCallback;
 
-            public PlayCallback(CompletionCallback completionCallback) : base("kotlin.jvm.functions.Function0")
+            public PlayCallback(Action completionCallback) : base("kotlin.jvm.functions.Function0")
             {
                 this.completionCallback = completionCallback;
             }
@@ -60,13 +256,123 @@ namespace Hapticlabs.Player
             }
         }
 
+        /// <summary>What the Java helper reports a file's metadata to</summary>
+        private class MetadataProxy : AndroidJavaProxy
+        {
+            private readonly Action<HapticMetadata> callback;
+
+            public MetadataProxy(Action<HapticMetadata> callback) : base("io.hapticlabs.unityplayer.HapticlabsEnginePlayers$MetadataCallback")
+            {
+                this.callback = callback;
+            }
+
+            public void onMetadata(string mediaPaths, double durationSeconds, bool referencesAudio, bool referencesVideo)
+            {
+                callback(HapticMetadata.Of(mediaPaths, durationSeconds, referencesAudio, referencesVideo));
+            }
+
+            public void onNone()
+            {
+                callback(null);
+            }
+        }
+
         /// <summary>
         /// Starts playback through one of the Android player's methods that return a function aborting the playback.
         /// Unity matches Java methods by return type too, so these must be called with one; the abort function is not kept.
         /// </summary>
         private void StartPlayback(string methodName, string path, CompletionCallback onCompletion)
         {
-            using (hapticlabsPlayer.Call<AndroidJavaObject>(methodName, path, new PlayCallback(onCompletion))) { }
+            using (hapticlabsPlayer.Call<AndroidJavaObject>(methodName, path, new PlayCallback(() => OnUnityThread(() => onCompletion?.Invoke())))) { }
+        }
+
+        /// <summary>Plays a file with the engine's player of <paramref name="format"/>, through the Java helper.</summary>
+        private HapticPlayback PlayWithEngine(string format, string path, PlaybackOptions options, CompletionCallback onCompletion)
+        {
+            int id = NextPlaybackId();
+            var playback = new HapticPlayback(() => enginePlayers.CallStatic("abortPlayback", id));
+            try
+            {
+                enginePlayers.CallStatic(
+                    "play", activity, format, path, options.HapticSupportLevel, (long)Math.Round(options.Seek * 1000),
+                    options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AccuratePulses,
+                    options.AudioVolume, id,
+                    new AndroidJavaRunnable(() => OnUnityThread(() =>
+                    {
+                        playback.Complete();
+                        onCompletion?.Invoke();
+                    })));
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android play error: {e.Message}");
+                playback.Complete();
+                onCompletion?.Invoke();
+            }
+            return playback;
+        }
+
+        private void PreloadWithEngine(string format, string path, int hapticSupportLevel, CompletionCallback onLoaded)
+        {
+            try
+            {
+                enginePlayers.CallStatic("preload", activity, format, path, hapticSupportLevel,
+                    new AndroidJavaRunnable(() => OnUnityThread(() => onLoaded?.Invoke())));
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android preload error: {e.Message}");
+            }
+        }
+
+        private void UnloadWithEngine(string format, string path, int hapticSupportLevel)
+        {
+            try
+            {
+                enginePlayers.CallStatic("unload", activity, format, path, hapticSupportLevel);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android unload error: {e.Message}");
+            }
+        }
+
+        private void UnloadAllWithEngine(string format)
+        {
+            try
+            {
+                enginePlayers.CallStatic("unloadAll", activity, format);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android unloadAll error: {e.Message}");
+            }
+        }
+
+        private void GetMetadataWithEngine(string format, string path, MetadataCallback onMetadata)
+        {
+            try
+            {
+                enginePlayers.CallStatic("getMetadata", activity, format, path,
+                    new MetadataProxy(metadata => OnUnityThread(() => onMetadata?.Invoke(metadata))));
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android getMetadata error: {e.Message}");
+                OnUnityThread(() => onMetadata?.Invoke(null));
+            }
+        }
+
+        /// <summary>Plays through one of the deprecated player's methods, as a playback that can't be aborted.</summary>
+        private HapticPlayback PlayDeprecated(Action<CompletionCallback> start, CompletionCallback onCompletion)
+        {
+            var playback = new HapticPlayback(null);
+            start(() =>
+            {
+                playback.Complete();
+                onCompletion?.Invoke();
+            });
+            return playback;
         }
 #endif
 
@@ -76,12 +382,10 @@ namespace Hapticlabs.Player
 #if UNITY_ANDROID && !UNITY_EDITOR
 			// Android initialization here
             using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
-            using (var currentActivity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
             {
-                this.hapticlabsPlayer = new AndroidJavaObject("io.hapticlabs.hapticlabsplayer.HapticlabsPlayer", currentActivity);
+                this.activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
+                this.hapticlabsPlayer = new AndroidJavaObject("io.hapticlabs.hapticlabsplayer.HapticlabsPlayer", activity);
             }
-#elif UNITY_IOS && !UNITY_EDITOR
-			_initializeIOSHapticlabsPlayer();
 #endif
         }
 
@@ -93,24 +397,293 @@ namespace Hapticlabs.Player
                 hapticlabsPlayer.Dispose();
                 hapticlabsPlayer = null;
             }
+            if (activity != null)
+            {
+                activity.Dispose();
+                activity = null;
+            }
 #endif
         }
 
         /// <summary>
-        /// Plays a haptic pattern for the current platform (Android or iOS).
+        /// Plays a haptic pattern for the current platform (Android or iOS), with the default <see cref="PlaybackOptions"/>.
         /// </summary>
-        /// <param name="androidPath">Path to the Android .hac file in Android's assets/ directory. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hac", use "AndroidSamples/Button.hac"</param>
+        /// <param name="androidPath">Path to the Android file in Android's assets/ directory: an .ahap or .xml file, which the haptics engine plays, or a deprecated .hac, .hla or .ogg file or a directory of them. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/envelope.xml", use "AndroidSamples/envelope.xml"</param>
         /// <param name="iosPath">Path to the iOS .ahap file in the iOS app's main bundle. For files in Unity's Assets/StreamingAssets, add the prefix "Data/Raw/", e.g. for "Assets/StreamingAssets/iOSSamples/Button.ahap", use "Data/Raw/iOSSamples/Button.ahap"</param>
-        /// <param name="onCompletion">Callback invoked on successful playback.</param>
-        /// <param name="onFailure">Callback invoked if playback fails.</param>
-        public void Play(string androidPath, string iosPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
+        /// <param name="onCompletion">Callback invoked once the playback is complete or aborted.</param>
+        /// <param name="onFailure">Callback invoked if a deprecated format fails to play.</param>
+        /// <returns>The playback, to abort it. Complete at once if there is no path for the platform.</returns>
+        public HapticPlayback Play(string androidPath, string iosPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
         {
+            return Play(androidPath, iosPath, null, onCompletion, onFailure);
+        }
+
+        /// <summary>
+        /// Plays a haptic pattern for the current platform (Android or iOS). On Android, the file plays by its
+        /// extension: .ahap and .xml files like <see cref="PlayAHAP"/> and PlayAndroidXML, the deprecated
+        /// formats like PlayHAC, PlayHLA, PlayOGG or a directory of them, without the options and without aborting.
+        /// </summary>
+        /// <param name="androidPath">Path to the Android file in Android's assets/ directory, see the other overload.</param>
+        /// <param name="iosPath">Path to the iOS .ahap file in the iOS app's main bundle, see the other overload.</param>
+        /// <param name="options">How the file plays. Null for the defaults. Throws an <see cref="ArgumentOutOfRangeException"/> for values outside of their ranges.</param>
+        /// <param name="onCompletion">Callback invoked once the playback is complete or aborted.</param>
+        /// <param name="onFailure">Callback invoked if a deprecated format fails to play.</param>
+        /// <returns>The playback, to abort it. Complete at once if there is no path for the platform.</returns>
+        public HapticPlayback Play(string androidPath, string iosPath, PlaybackOptions options, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
+        {
+            options = options ?? DefaultOptions;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            PlayAndroid(androidPath, onCompletion, onFailure);
+            if (string.IsNullOrEmpty(androidPath)) return HapticPlayback.Completed();
+            string format = AndroidFormatOf(androidPath);
+            if (format != null)
+            {
+                options.Validate();
+                return PlayWithEngine(format, androidPath, options, onCompletion);
+            }
+#pragma warning disable 618
+            switch (ExtensionOf(androidPath))
+            {
+                case "hla":
+                    return PlayDeprecated(completion => PlayHLA(androidPath, completion, onFailure), onCompletion);
+                case "ogg":
+                    return PlayDeprecated(completion => PlayOGG(androidPath, completion, onFailure), onCompletion);
+                default:
+                    return PlayDeprecated(completion => PlayAndroid(androidPath, completion, onFailure), onCompletion);
+            }
+#pragma warning restore 618
 #elif UNITY_IOS && !UNITY_EDITOR
-            PlayAHAP(iosPath, onCompletion, onFailure);
+            if (string.IsNullOrEmpty(iosPath)) return HapticPlayback.Completed();
+            options.Validate();
+            return PlayWithEngine(iosPath, options, onCompletion);
 #else
             Debug.Log($"[Hapticlabs.Player.Service] Play called with patterns '{androidPath}' and '{iosPath}' (no-op in editor or unsupported platform)");
+            return HapticPlayback.Completed();
+#endif
+        }
+
+        /// <summary>
+        /// Preloads the file that <see cref="Play"/> plays on the current platform, so that it plays with low
+        /// latency, like <see cref="PreloadAHAP"/> and PreloadAndroidXML. On Android, an .ogg file preloads like
+        /// PreloadOGG, and a .hac file or a directory like PreloadAndroid; an .hla file can't be preloaded by itself.
+        /// </summary>
+        /// <param name="androidPath">Path to the Android file, as for <see cref="Play"/>.</param>
+        /// <param name="iosPath">Path to the iOS .ahap file, as for <see cref="Play"/>.</param>
+        /// <param name="hapticSupportLevel">The playback method to load for on Android, see <see cref="PlaybackOptions.HapticSupportLevel"/>.</param>
+        /// <param name="onLoaded">Callback invoked once the file is loaded, for the haptics engine's formats.</param>
+        public void PreloadHaptics(string androidPath, string iosPath, int hapticSupportLevel = -1, CompletionCallback onLoaded = null)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(androidPath)) return;
+            string format = AndroidFormatOf(androidPath);
+            if (format != null)
+            {
+                PreloadWithEngine(format, androidPath, hapticSupportLevel, onLoaded);
+                return;
+            }
+#pragma warning disable 618
+            switch (ExtensionOf(androidPath))
+            {
+                case "ogg":
+                    PreloadOGG(androidPath);
+                    break;
+                case "hla":
+                    Debug.LogError($"[Hapticlabs.Player.Service] HLA files are preloaded by their directory, not {androidPath}");
+                    break;
+                default:
+                    PreloadAndroid(androidPath);
+                    break;
+            }
+#pragma warning restore 618
+#elif UNITY_IOS && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(iosPath)) return;
+            PreloadWithEngine(iosPath, onLoaded);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] PreloadHaptics called with patterns '{androidPath}' and '{iosPath}' (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>Unloads the file that <see cref="PreloadHaptics"/> preloaded on the current platform.</summary>
+        /// <param name="androidPath">Path to the Android file, as for <see cref="Play"/>.</param>
+        /// <param name="iosPath">Path to the iOS .ahap file, as for <see cref="Play"/>.</param>
+        /// <param name="hapticSupportLevel">The level the file was preloaded with.</param>
+        public void UnloadHaptics(string androidPath, string iosPath, int hapticSupportLevel = -1)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(androidPath)) return;
+            string format = AndroidFormatOf(androidPath);
+            if (format != null)
+            {
+                UnloadWithEngine(format, androidPath, hapticSupportLevel);
+                return;
+            }
+#pragma warning disable 618
+            switch (ExtensionOf(androidPath))
+            {
+                case "ogg":
+                    UnloadOGG(androidPath);
+                    break;
+                case "hla":
+                    Debug.LogError($"[Hapticlabs.Player.Service] HLA files are unloaded by their directory, not {androidPath}");
+                    break;
+                default:
+                    Unload(androidPath);
+                    break;
+            }
+#pragma warning restore 618
+#elif UNITY_IOS && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(iosPath)) return;
+            _unloadIOSAHAP(iosPath);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] UnloadHaptics called with patterns '{androidPath}' and '{iosPath}' (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>
+        /// Unloads all AHAP and vibration XML files that were preloaded. The deprecated formats and OGG files stay
+        /// loaded, see UnloadAll.
+        /// </summary>
+        public void UnloadAllHaptics()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            UnloadAllWithEngine("ahap");
+            UnloadAllWithEngine("xml");
+#elif UNITY_IOS && !UNITY_EDITOR
+            _unloadAllIOSAHAP();
+#else
+            Debug.Log("[Hapticlabs.Player.Service] UnloadAllHaptics called (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>
+        /// Gets what the file that <see cref="Play"/> plays on the current platform plays, or null if it can't be
+        /// read, or is of one of the deprecated formats, an .ogg file or a directory.
+        /// </summary>
+        /// <param name="androidPath">Path to the Android file, as for <see cref="Play"/>.</param>
+        /// <param name="iosPath">Path to the iOS .ahap file, as for <see cref="Play"/>.</param>
+        /// <param name="onMetadata">Callback invoked with the metadata.</param>
+        public void GetHapticsMetadata(string androidPath, string iosPath, MetadataCallback onMetadata)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            string format = string.IsNullOrEmpty(androidPath) ? null : AndroidFormatOf(androidPath);
+            if (format == null)
+            {
+                OnUnityThread(() => onMetadata?.Invoke(null));
+                return;
+            }
+            GetMetadataWithEngine(format, androidPath, onMetadata);
+#elif UNITY_IOS && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(iosPath))
+            {
+                OnUnityThread(() => onMetadata?.Invoke(null));
+                return;
+            }
+            GetMetadataWithEngine(iosPath, onMetadata);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] GetHapticsMetadata called with patterns '{androidPath}' and '{iosPath}' (no-op in editor or unsupported platform)");
+            OnUnityThread(() => onMetadata?.Invoke(null));
+#endif
+        }
+
+        /// <summary>
+        /// Plays an .ahap file on Android and iOS, together with the .ahap files its description lists and the
+        /// audio files it references. Plays right away if the file is preloaded, see <see cref="PreloadAHAP"/>.
+        /// </summary>
+        /// <param name="path">Path to the .ahap file. On Android, in Android's assets/ directory, e.g. "iOSSamples/Button.ahap" for "Assets/StreamingAssets/iOSSamples/Button.ahap"; on iOS, in the app's main bundle, e.g. "Data/Raw/iOSSamples/Button.ahap" for the same file.</param>
+        /// <param name="options">How the file plays. Null for the defaults. Throws an <see cref="ArgumentOutOfRangeException"/> for values outside of their ranges.</param>
+        /// <param name="onCompletion">Callback invoked once the playback is complete or aborted.</param>
+        /// <returns>The playback, to abort it.</returns>
+        public HapticPlayback PlayAHAP(string path, PlaybackOptions options = null, CompletionCallback onCompletion = null)
+        {
+            options = options ?? DefaultOptions;
+            options.Validate();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return PlayWithEngine("ahap", path, options, onCompletion);
+#elif UNITY_IOS && !UNITY_EDITOR
+            return PlayWithEngine(path, options, onCompletion);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] PlayAHAP called with pattern '{path}' (no-op in editor or unsupported platform)");
+            return HapticPlayback.Completed();
+#endif
+        }
+
+        /// <summary>
+        /// Preloads an .ahap file for low-latency playback, and keeps it in memory until <see cref="UnloadAHAP"/>
+        /// or <see cref="UnloadAllAHAP"/>.
+        /// </summary>
+        /// <param name="path">Path to the .ahap file, as for <see cref="PlayAHAP"/>.</param>
+        /// <param name="hapticSupportLevel">The playback method to load for on Android, see <see cref="PlaybackOptions.HapticSupportLevel"/>.</param>
+        /// <param name="onLoaded">Callback invoked once the file is loaded. From then on, <see cref="PlayAHAP"/> starts right away.</param>
+        public void PreloadAHAP(string path, int hapticSupportLevel = -1, CompletionCallback onLoaded = null)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            PreloadWithEngine("ahap", path, hapticSupportLevel, onLoaded);
+#elif UNITY_IOS && !UNITY_EDITOR
+            PreloadWithEngine(path, onLoaded);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] PreloadAHAP called with pattern '{path}' (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>Unloads an .ahap file preloaded with <see cref="PreloadAHAP"/>.</summary>
+        /// <param name="path">The path the file was preloaded with.</param>
+        /// <param name="hapticSupportLevel">The level the file was preloaded with.</param>
+        public void UnloadAHAP(string path, int hapticSupportLevel = -1)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            UnloadWithEngine("ahap", path, hapticSupportLevel);
+#elif UNITY_IOS && !UNITY_EDITOR
+            _unloadIOSAHAP(path);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] UnloadAHAP called with pattern '{path}' (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>Unloads all .ahap files preloaded with <see cref="PreloadAHAP"/>.</summary>
+        public void UnloadAllAHAP()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            UnloadAllWithEngine("ahap");
+#elif UNITY_IOS && !UNITY_EDITOR
+            _unloadAllIOSAHAP();
+#else
+            Debug.Log("[Hapticlabs.Player.Service] UnloadAllAHAP called (no-op in editor or unsupported platform)");
+#endif
+        }
+
+        /// <summary>Gets what an .ahap file plays.</summary>
+        /// <param name="path">Path to the .ahap file, as for <see cref="PlayAHAP"/>.</param>
+        /// <param name="onMetadata">Callback invoked with the file's metadata, or null if it can't be read.</param>
+        public void GetAHAPMetadata(string path, MetadataCallback onMetadata)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            GetMetadataWithEngine("ahap", path, onMetadata);
+#elif UNITY_IOS && !UNITY_EDITOR
+            GetMetadataWithEngine(path, onMetadata);
+#else
+            Debug.Log($"[Hapticlabs.Player.Service] GetAHAPMetadata called with pattern '{path}' (no-op in editor or unsupported platform)");
+            OnUnityThread(() => onMetadata?.Invoke(null));
+#endif
+        }
+
+        /// <summary>
+        /// Deletes the files rendered for .ahap and vibration XML files from disk, such as the audio extracted from
+        /// their media. They are rendered again when the files play or preload next.
+        /// </summary>
+        public void ClearHapticsCache()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                enginePlayers.CallStatic("clearCache", activity);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Hapticlabs.Player.Service] Android clearCache error: {e.Message}");
+            }
+#elif UNITY_IOS && !UNITY_EDITOR
+            _clearIOSHapticsCache();
+#else
+            Debug.Log("[Hapticlabs.Player.Service] ClearHapticsCache called (no-op in editor or unsupported platform)");
 #endif
         }
 
@@ -131,12 +704,63 @@ namespace Hapticlabs.Player
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        /// <summary>
+        /// Plays a vibration XML file on Android, together with the media it links in an hl_media comment. Both
+        /// of Android's root tags play, vibration-effect and hapticPattern. Repeating effects play until the
+        /// playback is aborted.
+        /// </summary>
+        /// <param name="path">Path to the .xml file in Android's assets/ directory, e.g. "AndroidSamples/envelope.xml" for "Assets/StreamingAssets/AndroidSamples/envelope.xml".</param>
+        /// <param name="options">How the file plays. Null for the defaults. Throws an <see cref="ArgumentOutOfRangeException"/> for values outside of their ranges.</param>
+        /// <param name="onCompletion">Callback invoked once the playback is complete or aborted.</param>
+        /// <returns>The playback, to abort it.</returns>
+        public HapticPlayback PlayAndroidXML(string path, PlaybackOptions options = null, CompletionCallback onCompletion = null)
+        {
+            options = options ?? DefaultOptions;
+            options.Validate();
+            return PlayWithEngine("xml", path, options, onCompletion);
+        }
+
+        /// <summary>
+        /// Preloads a vibration XML file for low-latency playback, and keeps it in memory until
+        /// <see cref="UnloadAndroidXML"/> or <see cref="UnloadAllAndroidXML"/>.
+        /// </summary>
+        /// <param name="path">Path to the .xml file, as for <see cref="PlayAndroidXML"/>.</param>
+        /// <param name="hapticSupportLevel">The playback method to load for, see <see cref="PlaybackOptions.HapticSupportLevel"/>.</param>
+        /// <param name="onLoaded">Callback invoked once the file is loaded.</param>
+        public void PreloadAndroidXML(string path, int hapticSupportLevel = -1, CompletionCallback onLoaded = null)
+        {
+            PreloadWithEngine("xml", path, hapticSupportLevel, onLoaded);
+        }
+
+        /// <summary>Unloads a vibration XML file preloaded with <see cref="PreloadAndroidXML"/>.</summary>
+        /// <param name="path">The path the file was preloaded with.</param>
+        /// <param name="hapticSupportLevel">The level the file was preloaded with.</param>
+        public void UnloadAndroidXML(string path, int hapticSupportLevel = -1)
+        {
+            UnloadWithEngine("xml", path, hapticSupportLevel);
+        }
+
+        /// <summary>Unloads all vibration XML files preloaded with <see cref="PreloadAndroidXML"/>.</summary>
+        public void UnloadAllAndroidXML()
+        {
+            UnloadAllWithEngine("xml");
+        }
+
+        /// <summary>Gets what a vibration XML file plays. The metadata of a file with repeating effects has no duration.</summary>
+        /// <param name="path">Path to the .xml file, as for <see cref="PlayAndroidXML"/>.</param>
+        /// <param name="onMetadata">Callback invoked with the file's metadata, or null if it can't be read.</param>
+        public void GetAndroidXMLMetadata(string path, MetadataCallback onMetadata)
+        {
+            GetMetadataWithEngine("xml", path, onMetadata);
+        }
+
             /// <summary>
-            /// Plays a .hac file on Android.
+            /// Plays a .hac file, or a directory of .hla and .ogg files, on Android.
             /// </summary>
             /// <param name="hacPath">Path to the .hac file. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hac", use "AndroidSamples/Button.hac"</param>
             /// <param name="onCompletion">Callback invoked on successful playback.</param>
             /// <param name="onFailure">Callback invoked if playback fails.</param>
+        [Obsolete("HAC files are deprecated. Export AHAP or vibration XML files from Hapticlabs Studio instead, and play them with PlayAHAP or PlayAndroidXML.")]
 		public void PlayAndroid(string hacPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
 		{
 			try
@@ -184,9 +808,10 @@ namespace Hapticlabs.Player
         }
 
             /// <summary>
-            /// Preloads a .hac file for Android for lower latency playback.
+            /// Preloads a .hac file, or a directory of .hla and .ogg files, for Android for lower latency playback.
             /// </summary>
             /// <param name="hacPath">Path to the .hac file. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hac", use "AndroidSamples/Button.hac"</param>
+        [Obsolete("HAC files and directories are deprecated. Preload AHAP and vibration XML files with PreloadAHAP and PreloadAndroidXML.")]
         public void PreloadAndroid(string hacPath)
         {
             try
@@ -205,11 +830,12 @@ namespace Hapticlabs.Player
             /// <param name="hlaPath">Path to the .hla file. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hla", use "AndroidSamples/Button.hla"</param>
             /// <param name="onCompletion">Callback invoked on successful playback.</param>
             /// <param name="onFailure">Callback invoked if playback fails.</param>
+        [Obsolete("HLA files are deprecated. Export AHAP or vibration XML files from Hapticlabs Studio instead, and play them with PlayAHAP or PlayAndroidXML.")]
         public void PlayHLA(string hlaPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
         {
             try
             {
-                hapticlabsPlayer.Call("playHLA", hlaPath, new PlayCallback(onCompletion));
+                hapticlabsPlayer.Call("playHLA", hlaPath, new PlayCallback(() => OnUnityThread(() => onCompletion?.Invoke())));
             }
             catch (Exception e)
             {
@@ -224,6 +850,7 @@ namespace Hapticlabs.Player
             /// <param name="hacPath">Path to the .hac file. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hac", use "AndroidSamples/Button.hac"</param>
             /// <param name="onCompletion">Callback invoked on successful playback.</param>
             /// <param name="onFailure">Callback invoked if playback fails.</param>
+        [Obsolete("HAC files are deprecated. Export AHAP or vibration XML files from Hapticlabs Studio instead, and play them with PlayAHAP or PlayAndroidXML.")]
         public void PlayHAC(string hacPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
         {
             try
@@ -247,7 +874,7 @@ namespace Hapticlabs.Player
         {
             try
             {
-                hapticlabsPlayer.Call("playOGG", oggPath, new PlayCallback(onCompletion));
+                hapticlabsPlayer.Call("playOGG", oggPath, new PlayCallback(() => OnUnityThread(() => onCompletion?.Invoke())));
             }
             catch (Exception e)
             {
@@ -276,6 +903,7 @@ namespace Hapticlabs.Player
             /// Unloads a specific .hac file or directory from memory.
             /// </summary>
             /// <param name="directoryOrHacPath">Path to the .hac file. For files in Unity's Assets/StreamingAssets, use the relative path, e.g. for "Assets/StreamingAssets/AndroidSamples/Button.hac", use "AndroidSamples/Button.hac"</param>
+        [Obsolete("HAC files and directories are deprecated. Unload AHAP and vibration XML files with UnloadAHAP and UnloadAndroidXML.")]
         public void Unload(string directoryOrHacPath)
         {
             try
@@ -305,7 +933,8 @@ namespace Hapticlabs.Player
         }
 
             /// <summary>
-            /// Unloads all preloaded haptic files from memory.
+            /// Unloads all preloaded .hac files, directories and .ogg files from memory. AHAP and vibration XML
+            /// files stay loaded, see <see cref="UnloadAllHaptics"/>.
             /// </summary>
         public void UnloadAll()
         {
@@ -321,21 +950,38 @@ namespace Hapticlabs.Player
 #endif
 
 #if UNITY_IOS && !UNITY_EDITOR
-    private delegate void _CompletionCallbackWithId(int id);
-    private delegate void _FailureCallbackWithId(int id, string errorMessage);
+    private delegate void _CallbackWithId(uint id);
+    private delegate void _MetadataCallbackWithId(uint id, [MarshalAs(UnmanagedType.I1)] bool found, string mediaPaths, double durationSeconds,
+                                                  [MarshalAs(UnmanagedType.I1)] bool referencesAudio, [MarshalAs(UnmanagedType.I1)] bool referencesVideo);
 
-    // Map of passed callbacks
-    private static ConcurrentDictionary<int, (CompletionCallback, FailureCallback)> iosCallbacks = new ConcurrentDictionary<int, (CompletionCallback, FailureCallback)>();
-    private static int iosCallbackIdCounter = 0;
-    [DllImport("__Internal")]
-    private static extern void _initializeIOSHapticlabsPlayer();
+    // The callbacks of the calls in progress, by the ids given to the bridge
+    private static ConcurrentDictionary<uint, Action> iosCallbacks = new ConcurrentDictionary<uint, Action>();
+    private static ConcurrentDictionary<uint, MetadataCallback> iosMetadataCallbacks = new ConcurrentDictionary<uint, MetadataCallback>();
 
     [DllImport("__Internal")]
     private static extern void _playPredefinedIOSVibration(string patternName);
 
     [DllImport("__Internal")]
-    private static extern void _playIOSAHAP(string ahapPath, int callbackId, _CompletionCallbackWithId onCompletion,
-                                            _FailureCallbackWithId onFailure);
+    private static extern void _playIOSAHAP(string path, double seek, double amplitudeScale, double frequencyOffset, double durationScale,
+                                            double audioVolume, uint id, _CallbackWithId onCompletion);
+
+    [DllImport("__Internal")]
+    private static extern void _abortIOSPlayback(uint id);
+
+    [DllImport("__Internal")]
+    private static extern void _preloadIOSAHAP(string path, uint id, _CallbackWithId onLoaded);
+
+    [DllImport("__Internal")]
+    private static extern void _unloadIOSAHAP(string path);
+
+    [DllImport("__Internal")]
+    private static extern void _unloadAllIOSAHAP();
+
+    [DllImport("__Internal")]
+    private static extern void _clearIOSHapticsCache();
+
+    [DllImport("__Internal")]
+    private static extern void _getIOSAHAPMetadata(string path, uint id, _MetadataCallbackWithId onMetadata);
 
     [DllImport("__Internal")]
     private static extern void _setIOSAHAPHapticsMuted(bool muted);
@@ -349,44 +995,51 @@ namespace Hapticlabs.Player
     [DllImport("__Internal")]
     private static extern bool _isIOSAHAPAudioMuted();
 
-    [MonoPInvokeCallback(typeof(_CompletionCallbackWithId))]
-    private static void OnIOSAHAPPlayComplete(int id) {
-        // Find and remove callbacks from dictionary
-        if (iosCallbacks.TryRemove(id, out var callbacks)) {
-            // Invoke the completion callback
-            callbacks.Item1();
+    [MonoPInvokeCallback(typeof(_CallbackWithId))]
+    private static void OnIOSCallback(uint id) {
+        if (iosCallbacks.TryRemove(id, out var callback)) {
+            callback();
         }
     }
 
-    [MonoPInvokeCallback(typeof(_FailureCallbackWithId))]
-    private static void OnIOSAHAPPlayFailure(int id, string errorMessage) {
-        // Find and remove callbacks from dictionary
-        if (iosCallbacks.TryRemove(id, out var callbacks)) {
-            // Invoke the failure callback
-            callbacks.Item2(errorMessage);
+    [MonoPInvokeCallback(typeof(_MetadataCallbackWithId))]
+    private static void OnIOSMetadata(uint id, bool found, string mediaPaths, double durationSeconds, bool referencesAudio, bool referencesVideo) {
+        if (iosMetadataCallbacks.TryRemove(id, out var callback)) {
+            callback(found ? HapticMetadata.Of(mediaPaths, durationSeconds, referencesAudio, referencesVideo) : null);
         }
     }
 
-    private static int GetNextIOSCallbackId() {
-        return Interlocked.Increment(ref iosCallbackIdCounter);
-    }
-
-        /// <summary>
-        /// Plays an .ahap file on iOS.
-        /// </summary>
-        /// <param name="ahapPath">Path to the .ahap file. For files in Unity's Assets/StreamingAssets, add the prefix "Data/Raw/", e.g. for "Assets/StreamingAssets/iOSSamples/Button.ahap", use "Data/Raw/iOSSamples/Button.ahap"</param>
-        /// <param name="onCompletion">Callback invoked on successful playback.</param>
-        /// <param name="onFailure">Callback invoked if playback fails.</param>
-    public void PlayAHAP(string ahapPath, CompletionCallback onCompletion = null, FailureCallback onFailure = null)
+    /// <summary>Plays an .ahap file with the player, through the bridge.</summary>
+    private HapticPlayback PlayWithEngine(string path, PlaybackOptions options, CompletionCallback onCompletion)
     {
-        int callbackId = GetNextIOSCallbackId();
-        iosCallbacks[callbackId] = (onCompletion ?? delegate { }, onFailure ?? delegate { });
+        uint id = (uint)NextPlaybackId();
+        var playback = new HapticPlayback(() => _abortIOSPlayback(id));
+        iosCallbacks[id] = () => OnUnityThread(() =>
+        {
+            playback.Complete();
+            onCompletion?.Invoke();
+        });
+        _playIOSAHAP(path, options.Seek, options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AudioVolume, id, OnIOSCallback);
+        return playback;
+    }
 
-        _playIOSAHAP(ahapPath, callbackId, OnIOSAHAPPlayComplete, OnIOSAHAPPlayFailure);
+    private void PreloadWithEngine(string path, CompletionCallback onLoaded)
+    {
+        uint id = (uint)NextPlaybackId();
+        iosCallbacks[id] = () => OnUnityThread(() => onLoaded?.Invoke());
+        _preloadIOSAHAP(path, id, OnIOSCallback);
+    }
+
+    private void GetMetadataWithEngine(string path, MetadataCallback onMetadata)
+    {
+        uint id = (uint)NextPlaybackId();
+        iosMetadataCallbacks[id] = metadata => OnUnityThread(() => onMetadata?.Invoke(metadata));
+        _getIOSAHAPMetadata(path, id, OnIOSMetadata);
     }
 
         /// <summary>
-        /// Mutes or unmutes haptic playback for .ahap files on iOS.
+        /// Mutes or unmutes haptic playback for .ahap files on iOS. Playbacks go on meanwhile, and the audio of
+        /// their media plays on.
         /// </summary>
         /// <param name="muted">True to mute, false to unmute.</param>
     public void SetAHAPHapticsMuted(bool muted)
@@ -403,7 +1056,8 @@ namespace Hapticlabs.Player
     }
 
         /// <summary>
-        /// Mutes or unmutes audio playback for .ahap files on iOS.
+        /// Mutes or unmutes audio playback for .ahap files on iOS. Playbacks go on meanwhile, and their haptics
+        /// play on.
         /// </summary>
         /// <param name="muted">True to mute, false to unmute.</param>
     public void SetAHAPAudioMuted(bool muted)

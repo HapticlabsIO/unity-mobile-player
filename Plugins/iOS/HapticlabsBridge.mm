@@ -2,69 +2,91 @@
 
 #import <UnityFramework/UnityFramework-Swift.h>
 
-static HapticlabsPlayer *hapticlabsPlayer = nil;
+// The C entry points that HapticlabsService calls through DllImport, forwarded to
+// HapticlabsUnityPlayer (Plugins/iOS/HapticlabsUnityBridge.swift). Unity calls them from the
+// main thread, and the callbacks are called back from it.
 
 typedef void (*CompletionCallback)(unsigned int id);
-typedef void (*FailureCallback)(unsigned int id, const char *error);
+typedef void (*MetadataCallback)(unsigned int id, bool found, const char *mediaPaths,
+                                 double durationSeconds, bool referencesAudio,
+                                 bool referencesVideo);
 
 extern "C" {
 
-void _initializeIOSHapticlabsPlayer() {
-  if (hapticlabsPlayer == nil) {
-    hapticlabsPlayer = [[HapticlabsPlayer alloc] init];
-  }
-}
-
 void _playPredefinedIOSVibration(const char *patternName) {
-  _initializeIOSHapticlabsPlayer();
-
-  NSString *patternNSString = [NSString stringWithUTF8String:patternName];
-
-  [hapticlabsPlayer playPredefinedIOSVibration:patternNSString];
+  [HapticlabsUnityPlayer playPredefinedVibration:[NSString stringWithUTF8String:patternName]];
 }
 
-void _playIOSAHAP(const char *ahapPath, unsigned int id,
-                  CompletionCallback onCompletion, FailureCallback onFailure) {
-  _initializeIOSHapticlabsPlayer();
+void _playIOSAHAP(const char *path, double seek, double amplitudeScale, double frequencyOffset,
+                  double durationScale, double audioVolume, unsigned int id,
+                  CompletionCallback onCompletion) {
+  [HapticlabsUnityPlayer playPath:[NSString stringWithUTF8String:path]
+                             seek:seek
+                   amplitudeScale:amplitudeScale
+                  frequencyOffset:frequencyOffset
+                    durationScale:durationScale
+                      audioVolume:audioVolume
+                       playbackId:id
+                     onCompletion:^{
+                       if (onCompletion != NULL)
+                         onCompletion(id);
+                     }];
+}
 
-  NSString *ahapPathNSString = [NSString stringWithUTF8String:ahapPath];
+void _abortIOSPlayback(unsigned int id) {
+  [HapticlabsUnityPlayer abortPlayback:id];
+}
 
-  [hapticlabsPlayer playAHAPWithAhapPath:ahapPathNSString
-      onCompletion:^{
-        if (onCompletion != NULL)
-          onCompletion(id);
-      }
-      onFailure:^(NSString *error) {
-        if (onFailure != NULL) {
-          const char *errorMsg = [error UTF8String];
-          onFailure(id, errorMsg);
+void _preloadIOSAHAP(const char *path, unsigned int id, CompletionCallback onLoaded) {
+  [HapticlabsUnityPlayer preloadPath:[NSString stringWithUTF8String:path]
+                            onLoaded:^{
+                              if (onLoaded != NULL)
+                                onLoaded(id);
+                            }];
+}
+
+void _unloadIOSAHAP(const char *path) {
+  [HapticlabsUnityPlayer unloadPath:[NSString stringWithUTF8String:path]];
+}
+
+void _unloadAllIOSAHAP() {
+  [HapticlabsUnityPlayer unloadAll];
+}
+
+void _clearIOSHapticsCache() {
+  [HapticlabsUnityPlayer clearCache];
+}
+
+// Reports the file's media paths one per line, and its duration in seconds, or -1 if it's infinite
+void _getIOSAHAPMetadata(const char *path, unsigned int id, MetadataCallback onMetadata) {
+  [HapticlabsUnityPlayer metadataOfPath:[NSString stringWithUTF8String:path]
+      onMetadata:^(NSArray<NSString *> *mediaPaths, double durationSeconds, BOOL referencesAudio,
+                   BOOL referencesVideo) {
+        if (onMetadata != NULL) {
+          NSString *joinedPaths = [mediaPaths componentsJoinedByString:@"\n"];
+          onMetadata(id, true, [joinedPaths UTF8String], durationSeconds, referencesAudio,
+                     referencesVideo);
         }
+      }
+      onNone:^{
+        if (onMetadata != NULL)
+          onMetadata(id, false, "", -1, false, false);
       }];
 }
 
 void _setIOSAHAPHapticsMuted(bool muted) {
-  _initializeIOSHapticlabsPlayer();
-
-  [hapticlabsPlayer setHapticsMuteWithMute:muted];
+  [HapticlabsUnityPlayer setHapticsMuted:muted];
 }
 
 bool _isIOSAHAPHapticsMuted() {
-  _initializeIOSHapticlabsPlayer();
-
-  bool isMuted = [hapticlabsPlayer isHapticsMuted];
-  return isMuted;
+  return [HapticlabsUnityPlayer isHapticsMuted];
 }
 
 void _setIOSAHAPAudioMuted(bool muted) {
-  _initializeIOSHapticlabsPlayer();
-
-  [hapticlabsPlayer setAudioMuteWithMute:muted];
+  [HapticlabsUnityPlayer setAudioMuted:muted];
 }
 
 bool _isIOSAHAPAudioMuted() {
-  _initializeIOSHapticlabsPlayer();
-
-  bool isMuted = [hapticlabsPlayer isAudioMuted];
-  return isMuted;
+  return [HapticlabsUnityPlayer isAudioMuted];
 }
 }

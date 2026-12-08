@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-07
+
+- AHAP files play on Android too, through `PlayAHAP`, with the AHAP files their description lists and the audio files they reference. Vibration XML files play on Android through `PlayAndroidXML`. Both platforms play through the haptics engine (HapticlabsIO/android-haptics-engine and swift-haptics-engine), which mixes the files playing together and caches what it renders
+- `PlaybackOptions` seek into a file and scale its haptics: `Seek`, `AmplitudeScale`, `FrequencyOffset`, `DurationScale`, `AudioVolume`, and on Android `HapticSupportLevel` and `AccuratePulses`. The play methods return a `HapticPlayback`, which `Abort()` stops
+- `PreloadAHAP`, `UnloadAHAP`, `UnloadAllAHAP`, `GetAHAPMetadata` and their `AndroidXML` counterparts load files and tell what they play; `ClearHapticsCache` deletes what the engine rendered. `Play` takes the options and routes `androidPath` by its extension, and `PreloadHaptics`, `UnloadHaptics`, `UnloadAllHaptics` and `GetHapticsMetadata` go with it. The `Custom` component preloads its files on both platforms
+- Callbacks are called on Unity's main thread
+- HAC and HLA files are deprecated, along with `PlayAndroid`, `PlayHAC`, `PlayHLA`, `PreloadAndroid` and `Unload`: export AHAP or vibration XML files from Hapticlabs Studio instead. They and OGG files keep playing as before
+- iOS compiles the sources of HapticlabsPlayer 0.3.0 and HapticsEngine 0.1.0 into `UnityFramework`; Android adds the `io.hapticlabs:ahapplayer` and `io.hapticlabs:xmlplayer` libraries, and a Java helper that calls them on the main thread
+- `HapticlabsService.StreamingAssetsPath` gives the path a file of `Assets/StreamingAssets` plays from on the platform the app runs on
+- Buttons sample: "All features" opens a button for every feature of the service, and `AndroidSamples/envelope.xml` and `heartbeat.xml` vibration XML files come with it; the AHAP files play on Android too
+
 ## [0.2.0] - 2026-12-01
 
 - Update the iOS dependency to HapticlabsPlayer 0.2.2: patterns play on the advanced player, so the parameter curves of Hapticlabs Studio's exports keep applying on newer iPhones

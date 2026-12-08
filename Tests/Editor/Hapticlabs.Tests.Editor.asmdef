@@ -1,6 +1,7 @@
 {
   "name": "Hapticlabs.Tests.Editor",
   "references": [
+    "Hapticlabs.Runtime",
     "Hapticlabs.Samples.Buttons",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"

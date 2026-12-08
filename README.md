@@ -5,7 +5,8 @@ Hapticlabs Player is a Unity package for adding advanced haptic feedback to your
 ## Features
 
 - Simple API for triggering haptics
-- Supports Android (.hac) and iOS (.ahap) haptic files
+- Plays AHAP files on Android and iOS, with the audio they reference, and vibration XML files on Android
+- Seeks into files, scales their haptics, aborts playbacks, preloads files and reads what they play
 - Editor and runtime integration
 - Sample scenes for quick start
 
@@ -17,13 +18,13 @@ Add this package to your Unity project using the Unity Package Manager (UPM).
 
 0. [Optional, but recommended] Create custom haptic files with [Hapticlabs Studio](https://www.hapticlabs.io/mobile).
 1. Add the provided scripts (e.g., `Custom`, `BuiltIn`) to your GameObjects.
-2. Add your custom haptic files to `Assets/StreamingAssets`.
+2. Add your custom haptic files to `Assets/StreamingAssets`: `.ahap` files for both platforms, `.xml` files for Android.
 3. Reference your custom haptic files by their relative path in `Assets/StreamingAssets`.
 4. Use the scripts' `TriggerHaptics` methods to play the haptics.
 
 ### Advanced
 
-You can directly interface with the `Services` API for full control. See
+You can directly interface with the `HapticlabsService` API for full control: playback options, aborting, preloading and metadata. See
 [API documentation](Documentation/API.md).
 
 ## Samples

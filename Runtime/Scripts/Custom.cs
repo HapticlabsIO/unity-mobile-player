@@ -1,8 +1,4 @@
-
 using UnityEngine;
-using UnityEngine.Events;
-using Hapticlabs.Player;
-using System.IO;
 
 namespace Hapticlabs.Player
 {
@@ -10,7 +6,7 @@ namespace Hapticlabs.Player
     public class HapticlabsCustom : MonoBehaviour
     {
         [Header("Hapticlabs Settings")]
-        [Tooltip("Path to the Android HAC file within the Assets/StreamingAssets directory (e.g., AndroidSamples/Button.hac if the file is located at Assets/StreamingAssets/AndroidSamples/Button.hac)")]
+        [Tooltip("Path to the Android haptic file within the Assets/StreamingAssets directory: an AHAP or vibration XML file, or a deprecated HAC file (e.g., AndroidSamples/envelope.xml if the file is located at Assets/StreamingAssets/AndroidSamples/envelope.xml)")]
         public string androidPath;
 
         [Tooltip("Path to the iOS AHAP file within the Assets/StreamingAssets directory (e.g., iOSSamples/Button.ahap if the file is located at Assets/StreamingAssets/iOSSamples/Button.ahap)")]
@@ -22,9 +18,8 @@ namespace Hapticlabs.Player
 
         private void Awake()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            HapticlabsService.Instance.PreloadAndroid(androidPath);
-#endif
+            // Preloaded, so that the haptics play with low latency
+            HapticlabsService.Instance.PreloadHaptics(androidPath, HapticlabsService.StreamingAssetsPath(iosPath));
         }
 
         // Call this method to trigger haptic playback
@@ -33,7 +28,7 @@ namespace Hapticlabs.Player
         /// </summary>
         public void TriggerHaptics()
         {
-            HapticlabsService.Instance.Play(androidPath, $"Data/Raw/{iosPath}");
+            HapticlabsService.Instance.Play(androidPath, HapticlabsService.StreamingAssetsPath(iosPath));
         }
     }
 }
