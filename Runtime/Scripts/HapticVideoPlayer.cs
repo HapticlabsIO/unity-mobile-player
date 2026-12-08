@@ -28,11 +28,24 @@ namespace Hapticlabs.Player
         private void Awake()
         {
             videoPlayer = GetComponent<VideoPlayer>();
+            SetUpToPlayAlong(videoPlayer);
+            videoPlayer.prepareCompleted += OnPrepared;
+        }
+
+        /// <summary>
+        /// Leaves when the video plays to the playbacks, and its audio to the haptic file, which plays it in
+        /// sync with the haptics.
+        /// </summary>
+        internal static void SetUpToPlayAlong(VideoPlayer videoPlayer)
+        {
+            // Releases what it prepared already, such as when it played on awake once its video was set: the
+            // audio settings apply from the next preparation on
+            videoPlayer.Stop();
             videoPlayer.playOnAwake = false;
             videoPlayer.isLooping = false;
-            // The haptic file plays the video's audio, in sync with the haptics
+            // With only the output mode set, iOS still played the soundtrack
             videoPlayer.audioOutputMode = VideoAudioOutputMode.None;
-            videoPlayer.prepareCompleted += OnPrepared;
+            videoPlayer.EnableAudioTrack(0, false);
         }
 
         private void OnEnable()

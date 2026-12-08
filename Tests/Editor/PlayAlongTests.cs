@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using Hapticlabs.Player;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Video;
 
 namespace Hapticlabs.Tests
 {
@@ -132,6 +134,27 @@ namespace Hapticlabs.Tests
             Assert.IsNotNull(member.PlayingAlong);
             CollectionAssert.AreEqual(new[] { "play" }, member.Calls);
             playing();
+        }
+
+        [Test]
+        public void VideoPlayer_SetUpToPlayAlong_PlaysNeitherOnItsOwnNorItsSoundtrack()
+        {
+            var gameObject = new GameObject();
+            try
+            {
+                var videoPlayer = gameObject.AddComponent<VideoPlayer>();
+
+                HapticVideoPlayer.SetUpToPlayAlong(videoPlayer);
+
+                Assert.IsFalse(videoPlayer.playOnAwake);
+                Assert.IsFalse(videoPlayer.isLooping);
+                Assert.AreEqual(VideoAudioOutputMode.None, videoPlayer.audioOutputMode);
+                Assert.IsFalse(videoPlayer.IsAudioTrackEnabled(0));
+            }
+            finally
+            {
+                Object.DestroyImmediate(gameObject);
+            }
         }
     }
 }
