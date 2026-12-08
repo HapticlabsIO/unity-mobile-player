@@ -131,7 +131,23 @@ How a file plays. The scales and the offset change the haptics, and `DurationSca
 - `double DurationScale = 1` — What to multiply the durations of the haptics with, such as 2 to play them half as fast. More than 0. Transients stay transients. Stretches the media's audio too, by 0.5 to 2.
 - `bool AccuratePulses = false` — Whether pulses play as the device's primitives on Android's haptic support levels 1, 2 and 4, which is crisper, but silences the other haptics around each pulse for about a tenth of a second.
 - `double AudioVolume = 1` — The volume of the media's audio, from 0 for silence to 1 for the volume the file sets.
+- `bool PlaysVideo = false` — Whether the enabled `HapticVideoPlayer`s play along with the playback, in sync with its haptics and audio, until it ends.
 - `void Validate()` — Throws an `ArgumentOutOfRangeException` for a value outside of its range. The play methods call it.
+
+## `Hapticlabs.Player.HapticVideoPlayer`
+
+A component that plays the video of the `VideoPlayer` beside it along with the playbacks started with `PlaysVideo`, while it's enabled: from where the playback is, at the rate `DurationScale` plays the media's audio, until the playback ends. Then it goes back to the start. Enabled while such a playback plays, it joins it from where it is.
+
+Set the video and where it renders on the `VideoPlayer` before this component is added or enabled, so that it shows the first frame. The video's audio doesn't play: link the video in the haptic file, so that the file plays its audio along with the haptics.
+
+```csharp
+var videoPlayer = gameObject.AddComponent<VideoPlayer>();
+videoPlayer.url = Application.streamingAssetsPath + "/Video/sintel.mp4";
+gameObject.AddComponent<HapticVideoPlayer>();
+
+HapticlabsService.Instance.PlayAHAP(
+    HapticlabsService.StreamingAssetsPath("Video/sintel.ahap"), new PlaybackOptions { PlaysVideo = true });
+```
 
 ## `Hapticlabs.Player.HapticPlayback`
 

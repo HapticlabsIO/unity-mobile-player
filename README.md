@@ -7,6 +7,7 @@ Hapticlabs Player is a Unity package for adding advanced haptic feedback to your
 - Simple API for triggering haptics
 - Plays AHAP files on Android and iOS, with the audio they reference, and vibration XML files on Android
 - Seeks into files, scales their haptics, aborts playbacks, preloads files and reads what they play
+- Plays videos in sync with the haptics, through Unity's `VideoPlayer` and the `HapticVideoPlayer` component
 - Editor and runtime integration
 - Sample scenes for quick start
 

@@ -24,6 +24,16 @@ import kotlin.time.DurationUnit;
  * thread, which the players are called from, and call back from it.
  */
 public final class HapticlabsEnginePlayers {
+    /** When a playback started, as {@link #play} reports it */
+    public interface StartCallback {
+        /**
+         * @param uptimeMillis The {@code SystemClock.uptimeMillis()} at which the start of the playback
+         *                     played, or would have had it not been sought past
+         * @param mediaSpeed   How fast the media plays
+         */
+        void onStart(long uptimeMillis, double mediaSpeed);
+    }
+
     /** What a file plays, as {@link #getMetadata} reports it */
     public interface MetadataCallback {
         /**
@@ -47,9 +57,9 @@ public final class HapticlabsEnginePlayers {
     }
 
     /**
-     * Plays a file with the engine's player of {@code format}, and runs {@code onCompletion} once the
-     * playback completes or is aborted with {@link #abortPlayback}. A file that can't be played completes
-     * at once.
+     * Plays a file with the engine's player of {@code format}, tells {@code onStart} when the playback
+     * starts, and runs {@code onCompletion} once it completes or is aborted with {@link #abortPlayback}. A
+     * file that can't be played completes at once.
      *
      * @param format             {@code ahap} or {@code xml}
      * @param hapticSupportLevel 0 to 4, or -1 for the device's
@@ -66,6 +76,7 @@ public final class HapticlabsEnginePlayers {
             boolean accuratePulses,
             double audioVolume,
             int playbackId,
+            StartCallback onStart,
             Runnable onCompletion
     ) {
         mainThread.post(() -> {
@@ -82,6 +93,10 @@ public final class HapticlabsEnginePlayers {
                         durationScale,
                         accuratePulses,
                         audioVolume,
+                        start -> {
+                            onStart.onStart(start.getUptimeMillis(), start.getMediaSpeed());
+                            return Unit.INSTANCE;
+                        },
                         () -> {
                             playbacks.remove(playbackId);
                             onCompletion.run();

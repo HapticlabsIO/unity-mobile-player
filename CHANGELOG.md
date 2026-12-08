@@ -8,10 +8,11 @@ All notable changes to this project will be documented in this file.
 - `PlaybackOptions` seek into a file and scale its haptics: `Seek`, `AmplitudeScale`, `FrequencyOffset`, `DurationScale`, `AudioVolume`, and on Android `HapticSupportLevel` and `AccuratePulses`. The play methods return a `HapticPlayback`, which `Abort()` stops
 - `PreloadAHAP`, `UnloadAHAP`, `UnloadAllAHAP`, `GetAHAPMetadata` and their `AndroidXML` counterparts load files and tell what they play; `ClearHapticsCache` deletes what the engine rendered. `Play` takes the options and routes `androidPath` by its extension, and `PreloadHaptics`, `UnloadHaptics`, `UnloadAllHaptics` and `GetHapticsMetadata` go with it. The `Custom` component preloads its files on both platforms
 - Callbacks are called on Unity's main thread
+- `HapticVideoPlayer` plays the video of the `VideoPlayer` beside it in sync with the playbacks started with `PlaybackOptions.PlaysVideo`. The package depends on Unity's built-in video module for it
 - HAC and HLA files are deprecated, along with `PlayAndroid`, `PlayHAC`, `PlayHLA`, `PreloadAndroid` and `Unload`: export AHAP or vibration XML files from Hapticlabs Studio instead. They and OGG files keep playing as before
 - iOS compiles the sources of HapticlabsPlayer 0.3.0 and HapticsEngine 0.1.0 into `UnityFramework`; Android adds the `io.hapticlabs:ahapplayer` and `io.hapticlabs:xmlplayer` libraries, and a Java helper that calls them on the main thread
 - `HapticlabsService.StreamingAssetsPath` gives the path a file of `Assets/StreamingAssets` plays from on the platform the app runs on
-- Buttons sample: "All features" opens a button for every feature of the service, and `AndroidSamples/envelope.xml` and `heartbeat.xml` vibration XML files come with it; the AHAP files play on Android too
+- Buttons sample: "All features" opens a button for every feature of the service, and `AndroidSamples/envelope.xml` and `heartbeat.xml` vibration XML files come with it; the AHAP files play on Android too. Its Video section plays `Video/sintel.ahap` with the video it links
 
 ## [0.2.0] - 2026-12-01
 

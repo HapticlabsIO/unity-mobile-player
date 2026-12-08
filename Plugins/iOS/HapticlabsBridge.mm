@@ -1,3 +1,4 @@
+#import <CoreMedia/CoreMedia.h>
 #import <Foundation/Foundation.h>
 
 #import <UnityFramework/UnityFramework-Swift.h>
@@ -7,6 +8,7 @@
 // main thread, and the callbacks are called back from it.
 
 typedef void (*CompletionCallback)(unsigned int id);
+typedef void (*StartCallback)(unsigned int id, double hostTime, double mediaRate);
 typedef void (*MetadataCallback)(unsigned int id, bool found, const char *mediaPaths,
                                  double durationSeconds, bool referencesAudio,
                                  bool referencesVideo);
@@ -19,7 +21,7 @@ void _playPredefinedIOSVibration(const char *patternName) {
 
 void _playIOSAHAP(const char *path, double seek, double amplitudeScale, double frequencyOffset,
                   double durationScale, double audioVolume, unsigned int id,
-                  CompletionCallback onCompletion) {
+                  StartCallback onStart, CompletionCallback onCompletion) {
   [HapticlabsUnityPlayer playPath:[NSString stringWithUTF8String:path]
                              seek:seek
                    amplitudeScale:amplitudeScale
@@ -27,10 +29,19 @@ void _playIOSAHAP(const char *path, double seek, double amplitudeScale, double f
                     durationScale:durationScale
                       audioVolume:audioVolume
                        playbackId:id
+                          onStart:^(double hostTime, double mediaRate) {
+                            if (onStart != NULL)
+                              onStart(id, hostTime, mediaRate);
+                          }
                      onCompletion:^{
                        if (onCompletion != NULL)
                          onCompletion(id);
                      }];
+}
+
+// The clock of the playback starts: the host time clock, in seconds
+double _iosHostTimeSeconds() {
+  return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
 }
 
 void _abortIOSPlayback(unsigned int id) {

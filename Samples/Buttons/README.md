@@ -8,7 +8,7 @@ This sample demonstrates how to use the Hapticlabs Player package to trigger hap
 - Each button triggers haptic feedback using the Hapticlabs Player runtime scripts.
   - One button uses Built-In haptic effects. One effect can be chosen for each iOS and Android.
   - The other button uses Custom haptic effects. An .ahap or vibration .xml file for Android and an .ahap file for iOS can be chosen from the Assets/StreamingAssets folder.
-- "All features" at the top opens a button for every feature of `HapticlabsService` (`Scripts/FeatureDemo.cs`): playback options, aborting, preloading, metadata, the cache, mutes, built-in effects, vibration XML and the deprecated formats. They play the sample's files, so copy them first (see below).
+- "All features" at the top opens a button for every feature of `HapticlabsService` (`Scripts/FeatureDemo.cs`): playback options, aborting, preloading, metadata, the cache, mutes, built-in effects, video in sync with the haptics, vibration XML and the deprecated formats. They play the sample's files, so copy them first (see below).
 
 ## Requirements
 

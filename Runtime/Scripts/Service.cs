@@ -71,6 +71,12 @@ namespace Hapticlabs.Player
         /// <summary>The volume of the media's audio, from 0 for silence to 1 for the volume the file sets.</summary>
         public double AudioVolume = 1;
 
+        /// <summary>
+        /// Whether the enabled <see cref="HapticVideoPlayer"/>s play along with the playback, in sync with its
+        /// haptics and audio, until it ends.
+        /// </summary>
+        public bool PlaysVideo = false;
+
         /// <summary>Throws an <see cref="ArgumentOutOfRangeException"/> for a value outside of its range.</summary>
         public void Validate()
         {
@@ -185,6 +191,9 @@ namespace Hapticlabs.Player
 
         private int nextPlaybackId = 0;
 
+        /// <summary>The enabled video players, which play along with the playbacks started with PlaysVideo</summary>
+        internal readonly PlayAlongGroup VideoPlayers = new PlayAlongGroup();
+
         /// <summary>Runs <paramref name="action"/> on Unity's main thread, where the players call back from other threads.</summary>
         private void OnUnityThread(Action action)
         {
@@ -256,6 +265,30 @@ namespace Hapticlabs.Player
             }
         }
 
+        /// <summary>What the Java helper reports the start of a playback to</summary>
+        private class StartProxy : AndroidJavaProxy
+        {
+            private readonly Action<long, double> callback;
+
+            public StartProxy(Action<long, double> callback) : base("io.hapticlabs.unityplayer.HapticlabsEnginePlayers$StartCallback")
+            {
+                this.callback = callback;
+            }
+
+            public void onStart(long uptimeMillis, double mediaSpeed)
+            {
+                callback(uptimeMillis, mediaSpeed);
+            }
+        }
+
+        private static readonly AndroidJavaClass systemClock = new AndroidJavaClass("android.os.SystemClock");
+
+        /// <summary>The clock of the engine's playback starts on Android: the uptime, in seconds</summary>
+        private static double UptimeSeconds()
+        {
+            return systemClock.CallStatic<long>("uptimeMillis") / 1000.0;
+        }
+
         /// <summary>What the Java helper reports a file's metadata to</summary>
         private class MetadataProxy : AndroidJavaProxy
         {
@@ -291,14 +324,18 @@ namespace Hapticlabs.Player
         {
             int id = NextPlaybackId();
             var playback = new HapticPlayback(() => enginePlayers.CallStatic("abortPlayback", id));
+            var video = new PlaybackVideo(VideoPlayers, options.PlaysVideo);
             try
             {
                 enginePlayers.CallStatic(
                     "play", activity, format, path, options.HapticSupportLevel, (long)Math.Round(options.Seek * 1000),
                     options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AccuratePulses,
                     options.AudioVolume, id,
+                    new StartProxy((uptimeMillis, mediaSpeed) => OnUnityThread(() =>
+                        video.Start(new PlaybackStart(uptimeMillis / 1000.0, mediaSpeed, UptimeSeconds)))),
                     new AndroidJavaRunnable(() => OnUnityThread(() =>
                     {
+                        video.Stop();
                         playback.Complete();
                         onCompletion?.Invoke();
                     })));
@@ -951,11 +988,13 @@ namespace Hapticlabs.Player
 
 #if UNITY_IOS && !UNITY_EDITOR
     private delegate void _CallbackWithId(uint id);
+    private delegate void _StartCallbackWithId(uint id, double hostTime, double mediaRate);
     private delegate void _MetadataCallbackWithId(uint id, [MarshalAs(UnmanagedType.I1)] bool found, string mediaPaths, double durationSeconds,
                                                   [MarshalAs(UnmanagedType.I1)] bool referencesAudio, [MarshalAs(UnmanagedType.I1)] bool referencesVideo);
 
     // The callbacks of the calls in progress, by the ids given to the bridge
     private static ConcurrentDictionary<uint, Action> iosCallbacks = new ConcurrentDictionary<uint, Action>();
+    private static ConcurrentDictionary<uint, Action<PlaybackStart>> iosStartCallbacks = new ConcurrentDictionary<uint, Action<PlaybackStart>>();
     private static ConcurrentDictionary<uint, MetadataCallback> iosMetadataCallbacks = new ConcurrentDictionary<uint, MetadataCallback>();
 
     [DllImport("__Internal")]
@@ -963,7 +1002,11 @@ namespace Hapticlabs.Player
 
     [DllImport("__Internal")]
     private static extern void _playIOSAHAP(string path, double seek, double amplitudeScale, double frequencyOffset, double durationScale,
-                                            double audioVolume, uint id, _CallbackWithId onCompletion);
+                                            double audioVolume, uint id, _StartCallbackWithId onStart, _CallbackWithId onCompletion);
+
+    /// <summary>The clock of the engine's playback starts on iOS: the host time clock, in seconds</summary>
+    [DllImport("__Internal")]
+    private static extern double _iosHostTimeSeconds();
 
     [DllImport("__Internal")]
     private static extern void _abortIOSPlayback(uint id);
@@ -1002,6 +1045,13 @@ namespace Hapticlabs.Player
         }
     }
 
+    [MonoPInvokeCallback(typeof(_StartCallbackWithId))]
+    private static void OnIOSStart(uint id, double hostTime, double mediaRate) {
+        if (iosStartCallbacks.TryRemove(id, out var callback)) {
+            callback(new PlaybackStart(hostTime, mediaRate, _iosHostTimeSeconds));
+        }
+    }
+
     [MonoPInvokeCallback(typeof(_MetadataCallbackWithId))]
     private static void OnIOSMetadata(uint id, bool found, string mediaPaths, double durationSeconds, bool referencesAudio, bool referencesVideo) {
         if (iosMetadataCallbacks.TryRemove(id, out var callback)) {
@@ -1014,12 +1064,17 @@ namespace Hapticlabs.Player
     {
         uint id = (uint)NextPlaybackId();
         var playback = new HapticPlayback(() => _abortIOSPlayback(id));
+        var video = new PlaybackVideo(VideoPlayers, options.PlaysVideo);
+        iosStartCallbacks[id] = start => OnUnityThread(() => video.Start(start));
         iosCallbacks[id] = () => OnUnityThread(() =>
         {
+            iosStartCallbacks.TryRemove(id, out _);
+            video.Stop();
             playback.Complete();
             onCompletion?.Invoke();
         });
-        _playIOSAHAP(path, options.Seek, options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AudioVolume, id, OnIOSCallback);
+        _playIOSAHAP(path, options.Seek, options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AudioVolume, id,
+                     OnIOSStart, OnIOSCallback);
         return playback;
     }
 

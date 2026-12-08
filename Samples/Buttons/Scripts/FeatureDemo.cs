@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Video;
 
 namespace Hapticlabs.Player.Samples
 {
@@ -17,6 +18,10 @@ namespace Hapticlabs.Player.Samples
         /// <summary>The AHAP files play on both platforms.</summary>
         private const string ButtonAhap = "iOSSamples/Button.ahap";
         private const string PurringAhap = "iOSSamples/CatPurring.ahap";
+
+        /// <summary>An AHAP file that plays the audio of the video beside it.</summary>
+        private const string SintelAhap = "Video/sintel.ahap";
+        private const string SintelVideo = "Video/sintel.mp4";
 
         /// <summary>The Android-only files.</summary>
         private const string EnvelopeXml = "AndroidSamples/envelope.xml";
@@ -42,10 +47,28 @@ namespace Hapticlabs.Player.Samples
         /// <summary>The repeating heartbeat, which doesn't end by itself, while it plays.</summary>
         private HapticPlayback heartbeat;
 
+        /// <summary>The AHAP file playing with video, while one does.</summary>
+        private HapticPlayback sintel;
+
+        /// <summary>The player of the video, which renders it for <see cref="DrawVideo"/> to draw.</summary>
+        private VideoPlayer videoPlayer;
+
         private static HapticlabsService Service => HapticlabsService.Instance;
 
         /// <summary>Screen pixels per pixel of the layout, so that the buttons are the same size on every screen.</summary>
         private static float Scale => (Screen.dpi > 0 ? Screen.dpi : 320) / 160f;
+
+        private void Start()
+        {
+            // The video has to be set before the HapticVideoPlayer is added, which prepares it to show its
+            // first frame
+            var video = new GameObject("Sintel video");
+            video.transform.SetParent(transform, false);
+            videoPlayer = video.AddComponent<VideoPlayer>();
+            videoPlayer.renderMode = VideoRenderMode.APIOnly;
+            videoPlayer.url = Application.streamingAssetsPath + "/" + SintelVideo;
+            video.AddComponent<HapticVideoPlayer>();
+        }
 
         private void OnGUI()
         {
@@ -72,6 +95,7 @@ namespace Hapticlabs.Player.Samples
             GUILayout.Label(status);
             scroll = GUILayout.BeginScrollView(scroll);
             DrawCrossPlatform();
+            DrawVideo();
             // The platforms' own methods are only compiled for them, like the sections that call them
 #if UNITY_IOS && !UNITY_EDITOR
             DrawIOS();
@@ -197,6 +221,32 @@ namespace Hapticlabs.Player.Samples
             {
                 Service.PlayBuiltIn(AndroidBuiltInEffect.HeavyClick, IOSBuiltInEffect.Heavy);
                 Report("Played the built-in \"Heavy\" effect");
+            }
+        }
+
+        private void DrawVideo()
+        {
+            Heading("Video");
+            var frame = GUILayoutUtility.GetAspectRect(16f / 9f);
+            GUI.DrawTexture(frame, Texture2D.blackTexture);
+            if (videoPlayer.texture != null)
+            {
+                GUI.DrawTexture(frame, videoPlayer.texture, ScaleMode.ScaleToFit);
+            }
+            if (Button(sintel == null ? "Play AHAP with video" : "Stop AHAP with video"))
+            {
+                if (sintel != null)
+                {
+                    sintel.Abort();
+                }
+                else
+                {
+                    // The HapticVideoPlayers play along with playbacks that play video, until they end. The
+                    // AHAP file plays the video's audio
+                    sintel = PlayUntilComplete(
+                        onCompletion => Service.PlayAHAP(Bundle(SintelAhap), new PlaybackOptions { PlaysVideo = true }, onCompletion),
+                        () => sintel = null, "AHAP played with video");
+                }
             }
         }
 

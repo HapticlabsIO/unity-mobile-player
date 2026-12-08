@@ -7,20 +7,22 @@ public final class HapticlabsUnityPlayer: NSObject {
   /// What aborts the playbacks in progress, by the ids the C# side gave them
   private static var playbacks: [Int: @MainActor () -> Void] = [:]
 
-  /// Plays an AHAP file, and calls `onCompletion` once the playback completes or is aborted with
-  /// `abortPlayback`. A file that can't be played completes at once.
-  @objc(playPath:seek:amplitudeScale:frequencyOffset:durationScale:audioVolume:playbackId:onCompletion:)
+  /// Plays an AHAP file, tells `onStart` the host time at which the playback started, in seconds,
+  /// and how fast its media plays, and calls `onCompletion` once the playback completes or is
+  /// aborted with `abortPlayback`. A file that can't be played completes at once.
+  @objc(playPath:seek:amplitudeScale:frequencyOffset:durationScale:audioVolume:playbackId:onStart:onCompletion:)
   public static func play(
     path: String, seek: Double, amplitudeScale: Double, frequencyOffset: Double,
     durationScale: Double, audioVolume: Double, playbackId: Int,
-    onCompletion: @escaping () -> Void
+    onStart: @escaping (Double, Double) -> Void, onCompletion: @escaping () -> Void
   ) {
     MainActor.assumeIsolated {
       // Registered before playing, so that a playback that completes at once unregisters itself
       playbacks[playbackId] = {}
       let abort = HapticlabsPlayer.shared.play(
         path: path, seek: seek, amplitudeScale: amplitudeScale, frequencyOffset: frequencyOffset,
-        durationScale: durationScale, audioVolume: audioVolume
+        durationScale: durationScale, audioVolume: audioVolume,
+        onStart: { start in onStart(start.hostTime, start.mediaRate) }
       ) {
         playbacks[playbackId] = nil
         onCompletion()
