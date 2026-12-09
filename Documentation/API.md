@@ -44,7 +44,7 @@ Singleton service for managing haptic playback. Callbacks are called on Unity's 
 - `HapticPlayback PlayAHAP(string path, PlaybackOptions options = null, CompletionCallback onCompletion = null)`
   - Plays an `.ahap` file, together with the `.ahap` files its description lists and the audio files it references. Plays right away if the file is preloaded. Returns the playback, to abort it.
 - `void PreloadAHAP(string path, int hapticSupportLevel = -1, CompletionCallback onLoaded = null)`
-  - Preloads an `.ahap` file for low-latency playback, and keeps it in memory until `UnloadAHAP` or `UnloadAllAHAP`. Calls `onLoaded` once the file is loaded.
+  - Preloads an `.ahap` file for low-latency playback, and keeps it in memory until `UnloadAHAP` or `UnloadAllAHAP`. Calls `onLoaded` once the file is loaded. On iOS it also keeps Core Haptics players made for it, which playbacks with the options it was loaded with and the full audio volume start on. Core Haptics holds about 4 MB of media audio across the app: once that runs out, the players kept the longest are released first, and are made again when their file plays next. Preloading also starts the engine they play on, until it stops after about 2 minutes idle, so that the first playback needn't wait for it. For a file whose media audio Core Haptics plays, that uses the app's audio session, as playing does, which with the default category stops other apps' music.
 - `void UnloadAHAP(string path, int hapticSupportLevel = -1)`
   - Unloads an `.ahap` file preloaded with `PreloadAHAP`, with the level it was preloaded with.
 - `void UnloadAllAHAP()`
@@ -80,6 +80,8 @@ These are only compiled for Android builds, so wrap calls in `#if UNITY_ANDROID 
     - Unloads a specific .ogg file from memory.
 - `void UnloadAll()`
     - Unloads all preloaded .hac files, directories and .ogg files from memory. AHAP and vibration XML files stay loaded, see `UnloadAllHaptics`.
+- `AndroidHapticCapabilities GetAndroidCapabilities()`
+    - Gets the haptic capabilities of the device, see [`AndroidHapticCapabilities`](#hapticlabsplayerandroidhapticcapabilities).
 
 #### Deprecated
 
@@ -101,7 +103,7 @@ These are only compiled for Android builds, so wrap calls in `#if UNITY_ANDROID 
 These are only compiled for iOS builds, so wrap calls in `#if UNITY_IOS && !UNITY_EDITOR`.
 
 - `void SetAHAPHapticsMuted(bool muted)`
-    - Mutes or unmutes haptic playback for .ahap files on iOS. Playbacks go on meanwhile, and the audio of their media plays on.
+    - Mutes or unmutes haptic playback for .ahap files on iOS. Playbacks go on meanwhile, and the audio of their media plays on. While Core Haptics plays media audio, the haptics fade out, and back in, over about a second.
 - `bool IsAHAPHapticsMuted()`
     - Returns whether haptic playback is muted for .ahap files on iOS.
 - `void SetAHAPAudioMuted(bool muted)`
@@ -131,22 +133,32 @@ How a file plays. The scales and the offset change the haptics, and `DurationSca
 - `double DurationScale = 1` — What to multiply the durations of the haptics with, such as 2 to play them half as fast. More than 0. Transients stay transients. Stretches the media's audio too, by 0.5 to 2.
 - `bool AccuratePulses = false` — Whether pulses play as the device's primitives on Android's haptic support levels 1, 2 and 4, which is crisper, but silences the other haptics around each pulse for about a tenth of a second.
 - `double AudioVolume = 1` — The volume of the media's audio, from 0 for silence to 1 for the volume the file sets.
-- `bool PlaysVideo = false` — Whether the enabled `HapticVideoPlayer`s play along with the playback, in sync with its haptics and audio, until it ends.
 - `void Validate()` — Throws an `ArgumentOutOfRangeException` for a value outside of its range. The play methods call it.
 
 ## `Hapticlabs.Player.HapticVideoPlayer`
 
-A component that plays the video of the `VideoPlayer` beside it along with the playbacks started with `PlaysVideo`, while it's enabled: from where the playback is, at the rate `DurationScale` plays the media's audio, until the playback ends. Then it goes back to the start. Enabled while such a playback plays, it joins it from where it is.
+A component that plays the video of the `VideoPlayer` beside it, and a haptic file along with it, with the audio of the media the file links: once, or on repeat with `Loop`. The haptic playback sets the time: it starts once the video is prepared, from the start, and the video follows it, from where it is and at the rate `DurationScale` plays the media's audio. Pausing stops the haptics, the audio and the video where they are, and they go on from there together. At the end, the video goes back to its start. Without a haptic file for the platform the app runs on, and in the Editor, the video plays by itself, still muted, and pausing, resuming, `Loop` and `Ended` work the same.
 
-Set the video and where it renders on the `VideoPlayer` before this component is added or enabled, so that it shows the first frame. The video's audio doesn't play: link the video in the haptic file, so that the file plays its audio along with the haptics.
+Set its fields in the Inspector, or from a script:
+
+- `string AndroidHapticsPath`, `string IOSHapticsPath` — The haptic file for each platform, as `Play` takes them: an `.ahap` file, or on Android an `.xml` file. Empty plays the video by itself. Another file, or one added to a video that plays, starts where the video is, and without one the video plays on from where it is. On Android, a file of another format logs an error and plays the video by itself.
+- `bool PlayOnEnable = true` — Whether it plays once enabled and the video is prepared.
+- `bool Loop = false` — Whether the haptics and the video play on repeat. Each round lasts until both the haptic file and the video ended, so the longer of the two sets its length, and then both start again from their beginning. Without haptics, the video repeats. A change while it plays goes on from where it is.
+- `PlaybackOptions Options` — How the haptic file plays, other than `Seek`, which doesn't apply. A change while it plays, also of their fields, restarts it from where it is. Setting options outside of their ranges throws an `ArgumentOutOfRangeException`.
+- `void Play()`, `void Pause()` — Plays the haptics and the video from where they are, once the video is prepared, or stops them there.
+- `bool IsPlaying` — Whether the haptics, or without them the video, play.
+- `event Action Ended` — Called once the haptic file, or without one the video, played to its end, which a `Loop` never does. The video is back at its start then, and `Play()` plays it again.
+
+Another video, set on the `VideoPlayer`, joins the haptics where they are once it's prepared; along with another haptic file in the same frame, or without haptics, it starts from the beginning. Changes apply in the next frame. Set the video and where it renders on the `VideoPlayer` before this component is added or enabled, so that it shows the first frame. The video's audio doesn't play: link the video in the haptic file, so that the file plays its audio along with the haptics. Preload the haptic file to start without delay, and with `Loop`, so that each round doesn't load it before it starts. Disabling the component stops its playback.
 
 ```csharp
 var videoPlayer = gameObject.AddComponent<VideoPlayer>();
 videoPlayer.url = Application.streamingAssetsPath + "/Video/sintel.mp4";
-gameObject.AddComponent<HapticVideoPlayer>();
-
-HapticlabsService.Instance.PlayAHAP(
-    HapticlabsService.StreamingAssetsPath("Video/sintel.ahap"), new PlaybackOptions { PlaysVideo = true });
+var hapticVideo = gameObject.AddComponent<HapticVideoPlayer>();
+var ahap = HapticlabsService.StreamingAssetsPath("Video/sintel.ahap");
+hapticVideo.AndroidHapticsPath = ahap;
+hapticVideo.IOSHapticsPath = ahap;
+hapticVideo.Loop = true;
 ```
 
 ## `Hapticlabs.Player.HapticPlayback`
@@ -164,6 +176,17 @@ What a haptic file plays.
 - `TimeSpan? Duration` — How long the file plays: until both its haptics and its media end. `null` if its haptics repeat forever.
 - `bool ReferencesAudio` — Whether any of the media has audio.
 - `bool ReferencesVideo` — Whether any of the media has video.
+
+## `Hapticlabs.Player.AndroidHapticCapabilities`
+
+The haptic capabilities of the Android device the app runs on, from `GetAndroidCapabilities`. The fields that the device doesn't report are `null`, and those of the frequency profile and the envelope effects are `null` before Android 16.
+
+- `int HapticSupportLevel` — The device's haptic support level, from 0 to 4, which sets how files play.
+- `bool AreOnOffHapticsSupported`, `bool AreAmplitudeControlHapticsSupported`, `bool AreAudioCoupledHapticsSupported`, `bool AreEnvelopeHapticsSupported` — Whether the device vibrates on and off, at different amplitudes, along with audio, and with envelope effects of amplitude and frequency curves.
+- `bool AreVendorHapticsSupported`, `int? VendorHapticsVersion` — Whether the OS has a vendor haptics engine, such as Xiaomi's for IEEE 2861.3, and the version of the format it plays.
+- `float? ResonanceFrequency`, `float? QFactor` — The resonance frequency of the vibrator in Hz, and its Q factor.
+- `float? MinFrequency`, `float? MaxFrequency`, `float? MaxAcceleration`, `Dictionary<int, float> FrequencyResponse` — The frequencies the vibrator plays, in Hz, the highest acceleration it reaches, in g, and the acceleration it reaches by frequency.
+- `long? EnvelopeControlPointMinDurationMillis`, `long? EnvelopeControlPointMaxDurationMillis`, `long? EnvelopeMaxDurationMillis`, `int? EnvelopeMaxControlPointCount` — The limits of envelope effects: the durations of a control point and of an envelope, in milliseconds, and how many control points it has.
 
 ## Example
 

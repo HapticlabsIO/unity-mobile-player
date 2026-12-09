@@ -47,11 +47,14 @@ namespace Hapticlabs.Player.Samples
         /// <summary>The repeating heartbeat, which doesn't end by itself, while it plays.</summary>
         private HapticPlayback heartbeat;
 
-        /// <summary>The AHAP file playing with video, while one does.</summary>
-        private HapticPlayback sintel;
-
         /// <summary>The player of the video, which renders it for <see cref="DrawVideo"/> to draw.</summary>
         private VideoPlayer videoPlayer;
+
+        /// <summary>Plays the video and the AHAP file along with it.</summary>
+        private HapticVideoPlayer hapticVideo;
+
+        /// <summary>Whether the video plays, as the buttons last set it.</summary>
+        private bool videoPlays;
 
         private static HapticlabsService Service => HapticlabsService.Instance;
 
@@ -67,7 +70,16 @@ namespace Hapticlabs.Player.Samples
             videoPlayer = video.AddComponent<VideoPlayer>();
             videoPlayer.renderMode = VideoRenderMode.APIOnly;
             videoPlayer.url = Application.streamingAssetsPath + "/" + SintelVideo;
-            video.AddComponent<HapticVideoPlayer>();
+            // Plays the AHAP file along with the video, with the video's audio, which the file links, once the
+            // Play button asks it to
+            hapticVideo = video.AddComponent<HapticVideoPlayer>();
+            hapticVideo.Pause();
+            SetVideoHaptics(true);
+            hapticVideo.Ended += () =>
+            {
+                videoPlays = false;
+                Report("Video played");
+            };
         }
 
         private void OnGUI()
@@ -138,9 +150,9 @@ namespace Hapticlabs.Player.Samples
             Heading("Cross-platform");
             if (Button("Play haptics (cross-platform)"))
             {
-                // Plays the file of the platform: the AHAP file on iOS, and on Android the file by its
-                // extension, here a vibration XML file, like PlayAndroidXML
-                Service.Play(EnvelopeXml, Bundle(ButtonAhap), () => Report("Haptics played"), Report);
+                // Plays the file of the platform. The Android file plays by its extension: here the same
+                // AHAP file as on iOS, with its audio, like PlayAHAP
+                Service.Play(Bundle(ButtonAhap), Bundle(ButtonAhap), () => Report("Haptics played"), Report);
             }
             if (Button(ahap == null ? "Play AHAP" : "Stop AHAP"))
             {
@@ -192,16 +204,13 @@ namespace Hapticlabs.Player.Samples
             if (Button("Preload haptics (cross-platform) and read their metadata"))
             {
                 // Preloads and reads the file of the platform, like Play
-                Service.PreloadHaptics(EnvelopeXml, Bundle(ButtonAhap), -1, () =>
-                    Service.GetHapticsMetadata(EnvelopeXml, Bundle(ButtonAhap), metadata =>
-                    {
-                        var path = Application.platform == RuntimePlatform.IPhonePlayer ? ButtonAhap : EnvelopeXml;
-                        Report("Preloaded: " + Describe(path, metadata));
-                    }));
+                Service.PreloadHaptics(Bundle(ButtonAhap), Bundle(ButtonAhap), -1, () =>
+                    Service.GetHapticsMetadata(Bundle(ButtonAhap), Bundle(ButtonAhap), metadata =>
+                        Report("Preloaded: " + Describe(ButtonAhap, metadata))));
             }
             if (Button("Unload haptics (cross-platform)"))
             {
-                Service.UnloadHaptics(EnvelopeXml, Bundle(ButtonAhap));
+                Service.UnloadHaptics(Bundle(ButtonAhap), Bundle(ButtonAhap));
                 Report("Haptics unloaded");
             }
             if (Button("Unload all haptics"))
@@ -233,21 +242,31 @@ namespace Hapticlabs.Player.Samples
             {
                 GUI.DrawTexture(frame, videoPlayer.texture, ScaleMode.ScaleToFit);
             }
-            if (Button(sintel == null ? "Play AHAP with video" : "Stop AHAP with video"))
+            if (Button(videoPlays ? "Pause video" : "Play video"))
             {
-                if (sintel != null)
-                {
-                    sintel.Abort();
-                }
-                else
-                {
-                    // The HapticVideoPlayers play along with playbacks that play video, until they end. The
-                    // AHAP file plays the video's audio
-                    sintel = PlayUntilComplete(
-                        onCompletion => Service.PlayAHAP(Bundle(SintelAhap), new PlaybackOptions { PlaysVideo = true }, onCompletion),
-                        () => sintel = null, "AHAP played with video");
-                }
+                // The haptics set the time and the video follows them; without them, the video plays by itself
+                videoPlays = !videoPlays;
+                if (videoPlays) hapticVideo.Play();
+                else hapticVideo.Pause();
             }
+            var hasHaptics = !string.IsNullOrEmpty(hapticVideo.AndroidHapticsPath);
+            if (Button(hasHaptics ? "Play without haptics" : "Play with haptics"))
+            {
+                SetVideoHaptics(!hasHaptics);
+            }
+            if (Button(hapticVideo.Loop ? "Play once" : "Play on repeat"))
+            {
+                // On repeat, as long as the longer of the haptics and the video lasts
+                hapticVideo.Loop = !hapticVideo.Loop;
+            }
+        }
+
+        /// <summary>Has the video play with the AHAP file, or without haptics.</summary>
+        private void SetVideoHaptics(bool withHaptics)
+        {
+            var path = withHaptics ? Bundle(SintelAhap) : "";
+            hapticVideo.AndroidHapticsPath = path;
+            hapticVideo.IOSHapticsPath = path;
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
@@ -337,6 +356,15 @@ namespace Hapticlabs.Player.Samples
             {
                 Service.UnloadAllAndroidXML();
                 Report("All XML files unloaded");
+            }
+            if (Button("Read the device's haptic capabilities"))
+            {
+                var capabilities = Service.GetAndroidCapabilities();
+                Report($"Haptic support level {capabilities.HapticSupportLevel}, " +
+                    $"envelopes: {capabilities.AreEnvelopeHapticsSupported}, " +
+                    $"vendor haptics: {capabilities.AreVendorHapticsSupported}, " +
+                    $"resonance: {capabilities.ResonanceFrequency?.ToString() ?? "unknown"} Hz, " +
+                    $"frequencies: {capabilities.MinFrequency?.ToString() ?? "?"}–{capabilities.MaxFrequency?.ToString() ?? "?"} Hz");
             }
             if (Button("Built-in Android \"Tick\""))
             {

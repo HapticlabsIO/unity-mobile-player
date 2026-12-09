@@ -1,5 +1,6 @@
 using UnityEngine;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 #if UNITY_IOS && !UNITY_EDITOR
 using AOT;
@@ -35,6 +36,7 @@ namespace Hapticlabs.Player
     /// How a file plays. The scales and the offset change the haptics, and <see cref="DurationScale"/> stretches
     /// the audio of the file's media along with them.
     /// </summary>
+    [Serializable]
     public sealed class PlaybackOptions
     {
         /// <summary>
@@ -71,11 +73,25 @@ namespace Hapticlabs.Player
         /// <summary>The volume of the media's audio, from 0 for silence to 1 for the volume the file sets.</summary>
         public double AudioVolume = 1;
 
-        /// <summary>
-        /// Whether the enabled <see cref="HapticVideoPlayer"/>s play along with the playback, in sync with its
-        /// haptics and audio, until it ends.
-        /// </summary>
-        public bool PlaysVideo = false;
+        /// <summary>A copy of these options, with <paramref name="seek"/> in place of their <see cref="Seek"/>.</summary>
+        internal PlaybackOptions WithSeek(double seek)
+        {
+            var copy = (PlaybackOptions)MemberwiseClone();
+            copy.Seek = seek;
+            return copy;
+        }
+
+        /// <summary>Whether <paramref name="other"/> has the same values, other than <see cref="Seek"/>.</summary>
+        internal bool EqualsIgnoringSeek(PlaybackOptions other)
+        {
+            return other != null &&
+                   other.HapticSupportLevel == HapticSupportLevel &&
+                   other.AmplitudeScale == AmplitudeScale &&
+                   other.FrequencyOffset == FrequencyOffset &&
+                   other.DurationScale == DurationScale &&
+                   other.AccuratePulses == AccuratePulses &&
+                   other.AudioVolume == AudioVolume;
+        }
 
         /// <summary>Throws an <see cref="ArgumentOutOfRangeException"/> for a value outside of its range.</summary>
         public void Validate()
@@ -128,6 +144,67 @@ namespace Hapticlabs.Player
                 ReferencesAudio = referencesAudio,
                 ReferencesVideo = referencesVideo,
             };
+        }
+    }
+
+    /// <summary>The haptic capabilities of the Android device the app runs on.</summary>
+    public sealed class AndroidHapticCapabilities
+    {
+        /// <summary>The device's haptic support level, from 0 to 4, which sets how files play.</summary>
+        public int HapticSupportLevel;
+
+        /// <summary>Whether the device vibrates on and off.</summary>
+        public bool AreOnOffHapticsSupported;
+
+        /// <summary>Whether the device vibrates at different amplitudes.</summary>
+        public bool AreAmplitudeControlHapticsSupported;
+
+        /// <summary>Whether the device plays haptics along with audio.</summary>
+        public bool AreAudioCoupledHapticsSupported;
+
+        /// <summary>Whether the device plays envelope effects, of amplitude and frequency curves.</summary>
+        public bool AreEnvelopeHapticsSupported;
+
+        /// <summary>Whether the OS has a vendor haptics engine, such as Xiaomi's for IEEE 2861.3.</summary>
+        public bool AreVendorHapticsSupported;
+
+        /// <summary>The version of the format the vendor haptics engine plays, or null without one.</summary>
+        public int? VendorHapticsVersion;
+
+        /// <summary>The resonance frequency of the vibrator, in Hz, or null if the device doesn't report it.</summary>
+        public float? ResonanceFrequency;
+
+        /// <summary>The Q factor of the vibrator, or null if the device doesn't report it.</summary>
+        public float? QFactor;
+
+        /// <summary>The lowest frequency the vibrator plays, in Hz. Null before Android 16.</summary>
+        public float? MinFrequency;
+
+        /// <summary>The highest frequency the vibrator plays, in Hz. Null before Android 16.</summary>
+        public float? MaxFrequency;
+
+        /// <summary>The highest acceleration the vibrator reaches, in g. Null before Android 16.</summary>
+        public float? MaxAcceleration;
+
+        /// <summary>The acceleration the vibrator reaches, in g, by frequency in Hz. Null before Android 16.</summary>
+        public Dictionary<int, float> FrequencyResponse;
+
+        /// <summary>The shortest duration of an envelope's control point, in milliseconds. Null before Android 16.</summary>
+        public long? EnvelopeControlPointMinDurationMillis;
+
+        /// <summary>The longest duration of an envelope's control point, in milliseconds. Null before Android 16.</summary>
+        public long? EnvelopeControlPointMaxDurationMillis;
+
+        /// <summary>The longest duration of an envelope, in milliseconds. Null before Android 16.</summary>
+        public long? EnvelopeMaxDurationMillis;
+
+        /// <summary>The most control points an envelope has. Null before Android 16.</summary>
+        public int? EnvelopeMaxControlPointCount;
+
+        /// <summary>A value the device reports as a float, which is NaN where it reports none.</summary>
+        internal static float? Reported(float value)
+        {
+            return float.IsNaN(value) ? (float?)null : value;
         }
     }
 
@@ -191,9 +268,6 @@ namespace Hapticlabs.Player
 
         private int nextPlaybackId = 0;
 
-        /// <summary>The enabled video players, which play along with the playbacks started with PlaysVideo</summary>
-        internal readonly PlayAlongGroup VideoPlayers = new PlayAlongGroup();
-
         /// <summary>Runs <paramref name="action"/> on Unity's main thread, where the players call back from other threads.</summary>
         private void OnUnityThread(Action action)
         {
@@ -219,6 +293,44 @@ namespace Hapticlabs.Player
                 case "xml": return "xml";
                 default: return null;
             }
+        }
+
+        /// <summary>
+        /// The file of the platform the app runs on that the haptics engine plays there: on a device, the path for
+        /// its platform, unless it's empty. Null in the Editor and on other platforms.
+        /// </summary>
+        /// <exception cref="ArgumentException">On Android, for a path of another format than AHAP or vibration XML</exception>
+        internal static string EngineFileOf(string androidPath, string iosPath)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (string.IsNullOrEmpty(androidPath)) return null;
+            if (AndroidFormatOf(androidPath) == null)
+            {
+                throw new ArgumentException($"The haptics engine plays AHAP and vibration XML files: {androidPath}", nameof(androidPath));
+            }
+            return androidPath;
+#elif UNITY_IOS && !UNITY_EDITOR
+            return string.IsNullOrEmpty(iosPath) ? null : iosPath;
+#else
+            return null;
+#endif
+        }
+
+        /// <summary>
+        /// Plays a file that <see cref="EngineFileOf"/> gave with the haptics engine, telling
+        /// <paramref name="onStart"/> when the playback starts.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">For options outside of their ranges</exception>
+        internal HapticPlayback PlayEngineFile(string path, PlaybackOptions options, Action<PlaybackStart> onStart, CompletionCallback onCompletion)
+        {
+            options.Validate();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return PlayWithEngine(AndroidFormatOf(path), path, options, onStart, onCompletion);
+#elif UNITY_IOS && !UNITY_EDITOR
+            return PlayWithEngine(path, options, onStart, onCompletion);
+#else
+            throw new InvalidOperationException("The haptics engine only plays on Android and iOS devices");
+#endif
         }
 
         /// <summary>
@@ -319,12 +431,14 @@ namespace Hapticlabs.Player
             using (hapticlabsPlayer.Call<AndroidJavaObject>(methodName, path, new PlayCallback(() => OnUnityThread(() => onCompletion?.Invoke())))) { }
         }
 
-        /// <summary>Plays a file with the engine's player of <paramref name="format"/>, through the Java helper.</summary>
-        private HapticPlayback PlayWithEngine(string format, string path, PlaybackOptions options, CompletionCallback onCompletion)
+        /// <summary>
+        /// Plays a file with the engine's player of <paramref name="format"/>, through the Java helper, telling
+        /// <paramref name="onStart"/>, if any, when the playback starts.
+        /// </summary>
+        private HapticPlayback PlayWithEngine(string format, string path, PlaybackOptions options, Action<PlaybackStart> onStart, CompletionCallback onCompletion)
         {
             int id = NextPlaybackId();
             var playback = new HapticPlayback(() => enginePlayers.CallStatic("abortPlayback", id));
-            var video = new PlaybackVideo(VideoPlayers, options.PlaysVideo);
             try
             {
                 enginePlayers.CallStatic(
@@ -332,10 +446,9 @@ namespace Hapticlabs.Player
                     options.AmplitudeScale, options.FrequencyOffset, options.DurationScale, options.AccuratePulses,
                     options.AudioVolume, id,
                     new StartProxy((uptimeMillis, mediaSpeed) => OnUnityThread(() =>
-                        video.Start(new PlaybackStart(uptimeMillis / 1000.0, mediaSpeed, UptimeSeconds)))),
+                        onStart?.Invoke(new PlaybackStart(uptimeMillis / 1000.0, mediaSpeed, UptimeSeconds)))),
                     new AndroidJavaRunnable(() => OnUnityThread(() =>
                     {
-                        video.Stop();
                         playback.Complete();
                         onCompletion?.Invoke();
                     })));
@@ -475,7 +588,7 @@ namespace Hapticlabs.Player
             if (format != null)
             {
                 options.Validate();
-                return PlayWithEngine(format, androidPath, options, onCompletion);
+                return PlayWithEngine(format, androidPath, options, null, onCompletion);
             }
 #pragma warning disable 618
             switch (ExtensionOf(androidPath))
@@ -491,7 +604,7 @@ namespace Hapticlabs.Player
 #elif UNITY_IOS && !UNITY_EDITOR
             if (string.IsNullOrEmpty(iosPath)) return HapticPlayback.Completed();
             options.Validate();
-            return PlayWithEngine(iosPath, options, onCompletion);
+            return PlayWithEngine(iosPath, options, null, onCompletion);
 #else
             Debug.Log($"[Hapticlabs.Player.Service] Play called with patterns '{androidPath}' and '{iosPath}' (no-op in editor or unsupported platform)");
             return HapticPlayback.Completed();
@@ -634,9 +747,9 @@ namespace Hapticlabs.Player
             options = options ?? DefaultOptions;
             options.Validate();
 #if UNITY_ANDROID && !UNITY_EDITOR
-            return PlayWithEngine("ahap", path, options, onCompletion);
+            return PlayWithEngine("ahap", path, options, null, onCompletion);
 #elif UNITY_IOS && !UNITY_EDITOR
-            return PlayWithEngine(path, options, onCompletion);
+            return PlayWithEngine(path, options, null, onCompletion);
 #else
             Debug.Log($"[Hapticlabs.Player.Service] PlayAHAP called with pattern '{path}' (no-op in editor or unsupported platform)");
             return HapticPlayback.Completed();
@@ -754,7 +867,7 @@ namespace Hapticlabs.Player
         {
             options = options ?? DefaultOptions;
             options.Validate();
-            return PlayWithEngine("xml", path, options, onCompletion);
+            return PlayWithEngine("xml", path, options, null, onCompletion);
         }
 
         /// <summary>
@@ -984,6 +1097,97 @@ namespace Hapticlabs.Player
                 Debug.LogError($"[Hapticlabs.Player.Service] Android unloadAll error: {e.Message}");
             }
         }
+
+        private AndroidHapticCapabilities androidCapabilities;
+
+        /// <summary>
+        /// Gets the haptic capabilities of the device, which don't change while the app runs.
+        /// </summary>
+        public AndroidHapticCapabilities GetAndroidCapabilities()
+        {
+            if (androidCapabilities != null)
+            {
+                return androidCapabilities;
+            }
+            using (var capabilities = hapticlabsPlayer.Call<AndroidJavaObject>("getHapticsCapabilities"))
+            using (var vendorHapticsVersion = capabilities.Call<AndroidJavaObject>("getVendorHapticsVersion"))
+            {
+                var read = new AndroidHapticCapabilities
+                {
+                    HapticSupportLevel = capabilities.Call<int>("getHapticSupportLevel"),
+                    AreOnOffHapticsSupported = capabilities.Call<bool>("getSupportsOnOff"),
+                    AreAmplitudeControlHapticsSupported = capabilities.Call<bool>("getSupportsAmplitudeControl"),
+                    AreAudioCoupledHapticsSupported = capabilities.Call<bool>("getSupportsAudioCoupled"),
+                    AreEnvelopeHapticsSupported = capabilities.Call<bool>("getSupportsEnvelopeEffects"),
+                    AreVendorHapticsSupported = capabilities.Call<bool>("getSupportsVendorHaptics"),
+                    // A java.lang.Integer, or null without a vendor haptics engine
+                    VendorHapticsVersion = vendorHapticsVersion?.Call<int>("intValue"),
+                    ResonanceFrequency = AndroidHapticCapabilities.Reported(capabilities.Call<float>("getResonantFrequency")),
+                    QFactor = AndroidHapticCapabilities.Reported(capabilities.Call<float>("getQFactor")),
+                };
+                // Their types only exist from Android 16 (API level 36) on
+                if (AndroidApiLevel() >= 36)
+                {
+                    ReadFrequencyResponse(capabilities, read);
+                    ReadEnvelopeLimits(capabilities, read);
+                }
+                androidCapabilities = read;
+                return read;
+            }
+        }
+
+        private static int AndroidApiLevel()
+        {
+            using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+            {
+                return version.GetStatic<int>("SDK_INT");
+            }
+        }
+
+        /// <summary>Reads the vibrator's frequency profile into <paramref name="read"/>, if it has one.</summary>
+        private static void ReadFrequencyResponse(AndroidJavaObject capabilities, AndroidHapticCapabilities read)
+        {
+            using (var profile = capabilities.Call<AndroidJavaObject>("getFrequencyResponse"))
+            {
+                if (profile == null)
+                {
+                    return;
+                }
+                read.MinFrequency = profile.Call<float>("getMinFrequencyHz");
+                read.MaxFrequency = profile.Call<float>("getMaxFrequencyHz");
+                read.MaxAcceleration = profile.Call<float>("getMaxOutputAccelerationGs");
+                // A SparseArray<Float> of the acceleration by frequency
+                using (var accelerations = profile.Call<AndroidJavaObject>("getFrequenciesOutputAcceleration"))
+                {
+                    var response = new Dictionary<int, float>();
+                    var count = accelerations.Call<int>("size");
+                    for (var i = 0; i < count; i++)
+                    {
+                        using (var acceleration = accelerations.Call<AndroidJavaObject>("valueAt", i))
+                        {
+                            response[accelerations.Call<int>("keyAt", i)] = acceleration.Call<float>("floatValue");
+                        }
+                    }
+                    read.FrequencyResponse = response;
+                }
+            }
+        }
+
+        /// <summary>Reads the limits of envelope effects into <paramref name="read"/>, if the device plays them.</summary>
+        private static void ReadEnvelopeLimits(AndroidJavaObject capabilities, AndroidHapticCapabilities read)
+        {
+            using (var envelopes = capabilities.Call<AndroidJavaObject>("getEnvelopeEffectInfo"))
+            {
+                if (envelopes == null)
+                {
+                    return;
+                }
+                read.EnvelopeControlPointMinDurationMillis = envelopes.Call<long>("getMinControlPointDurationMillis");
+                read.EnvelopeControlPointMaxDurationMillis = envelopes.Call<long>("getMaxControlPointDurationMillis");
+                read.EnvelopeMaxDurationMillis = envelopes.Call<long>("getMaxDurationMillis");
+                read.EnvelopeMaxControlPointCount = envelopes.Call<int>("getMaxSize");
+            }
+        }
 #endif
 
 #if UNITY_IOS && !UNITY_EDITOR
@@ -1059,17 +1263,18 @@ namespace Hapticlabs.Player
         }
     }
 
-    /// <summary>Plays an .ahap file with the player, through the bridge.</summary>
-    private HapticPlayback PlayWithEngine(string path, PlaybackOptions options, CompletionCallback onCompletion)
+    /// <summary>
+    /// Plays an .ahap file with the player, through the bridge, telling <paramref name="onStart"/>, if any, when the
+    /// playback starts.
+    /// </summary>
+    private HapticPlayback PlayWithEngine(string path, PlaybackOptions options, Action<PlaybackStart> onStart, CompletionCallback onCompletion)
     {
         uint id = (uint)NextPlaybackId();
         var playback = new HapticPlayback(() => _abortIOSPlayback(id));
-        var video = new PlaybackVideo(VideoPlayers, options.PlaysVideo);
-        iosStartCallbacks[id] = start => OnUnityThread(() => video.Start(start));
+        iosStartCallbacks[id] = start => OnUnityThread(() => onStart?.Invoke(start));
         iosCallbacks[id] = () => OnUnityThread(() =>
         {
             iosStartCallbacks.TryRemove(id, out _);
-            video.Stop();
             playback.Complete();
             onCompletion?.Invoke();
         });
