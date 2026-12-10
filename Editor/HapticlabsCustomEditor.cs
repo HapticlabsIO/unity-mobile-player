@@ -8,7 +8,7 @@ namespace Hapticlabs.Player
     [CustomEditor(typeof(HapticlabsCustom))]
     public class CustomHapticsEditor : Editor
     {
-        private bool DrawPathField(string label, SerializedProperty pathProp, string fileExtension, string dialogTitle)
+        private bool DrawPathField(string label, SerializedProperty pathProp, string fileExtensions, string dialogTitle)
         {
             bool wasSelected = false;
             EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
@@ -16,7 +16,7 @@ namespace Hapticlabs.Player
             pathProp.stringValue = EditorGUILayout.TextField(pathProp.stringValue);
             if (GUILayout.Button("Select", GUILayout.MaxWidth(60)))
             {
-                string selected = EditorUtility.OpenFilePanel(dialogTitle, Application.streamingAssetsPath, fileExtension);
+                string selected = EditorUtility.OpenFilePanelWithFilters(dialogTitle, Application.streamingAssetsPath, new[] { "Haptic files", fileExtensions });
                 if (!string.IsNullOrEmpty(selected))
                 {
                     string rel = GetRelativeStreamingAssetsPath(selected);
@@ -46,15 +46,15 @@ namespace Hapticlabs.Player
             var iosPathProp = serializedObject.FindProperty("iosPath");
 
 
-            // iOS Path File Picker
-            if (DrawPathField("Android HAC Path", androidPathProp, "hac", "Select Android HAC File"))
+            // Android Path File Picker: AHAP and vibration XML files, which the haptics engine plays, and the deprecated HAC files
+            if (DrawPathField("Android Path (.ahap, .xml or .hac)", androidPathProp, "ahap,xml,hac", "Select Android haptic file"))
             {
                 // Need to apply changes if a new file was selected
                 serializedObject.ApplyModifiedProperties();
             }
 
 
-            // Android Path File Picker
+            // iOS Path File Picker
             DrawPathField("iOS AHAP Path", iosPathProp, "ahap", "Select iOS AHAP File");
             serializedObject.ApplyModifiedProperties();
         }

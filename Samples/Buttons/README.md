@@ -7,7 +7,8 @@ This sample demonstrates how to use the Hapticlabs Player package to trigger hap
 - Shows two interactive UI buttons.
 - Each button triggers haptic feedback using the Hapticlabs Player runtime scripts.
   - One button uses Built-In haptic effects. One effect can be chosen for each iOS and Android.
-  - The other button uses Custom haptic effects. A .hac file for Android and a .ahap file for iOS can be chosen from the Assets/StreamingAssets folder.
+  - The other button uses Custom haptic effects. An .ahap or vibration .xml file for Android and an .ahap file for iOS can be chosen from the Assets/StreamingAssets folder.
+- "All features" at the top opens a button for every feature of `HapticlabsService` (`Scripts/FeatureDemo.cs`): playback options, aborting, preloading, metadata, the cache, mutes, built-in effects, video in sync with the haptics, vibration XML and the deprecated formats. They play the sample's files, so copy them first (see below).
 
 ## Requirements
 
@@ -32,7 +33,7 @@ The custom haptics sample requires custom haptic files to be present in your pro
 ### 2. Reference StreamingAssets in Scripts
 
 - In the sample scene, button scripts reference custom haptic files by their relative path within `Assets/StreamingAssets`.
-- When you first import the sample, the Custom Haptics button does not reference any haptic files (so it won't create any haptics), and a warning points here. Select `AndroidSamples/Button.hac` for Android, and `iOSSamples/Button.ahap` for iOS. The warning disappears once the path for the platform the app runs on is set.
+- When you first import the sample, the Custom Haptics button does not reference any haptic files (so it won't create any haptics), and a warning points here. Select `AndroidSamples/envelope.xml` or `iOSSamples/Button.ahap` for Android, and `iOSSamples/Button.ahap` for iOS. The warning disappears once the path for the platform the app runs on is set.
 - Feel free to try out the other provided haptic files. Once you are ready to create your own custom haptic effects, visit [https://www.hapticlabs.io/mobile](https://www.hapticlabs.io/mobile).
 
 ## Build Settings
