@@ -1,6 +1,6 @@
 # Hapticlabs Player for Unity
 
-Hapticlabs Player is a Unity package for adding advanced haptic feedback to your mobile games and apps. It supports both Android and iOS, allowing you to trigger custom haptic patterns from your Unity scripts.
+Play one `.ahap` file on iOS and Android, in sync with its audio and with video. Hapticlabs Player is a Unity package for custom haptics in mobile games and apps, triggered from your scripts or from components you add to GameObjects. Design the haptics in [Hapticlabs Studio](https://www.hapticlabs.io/mobile), or bring `.ahap` files you already have.
 
 ## Features
 
@@ -13,7 +13,20 @@ Hapticlabs Player is a Unity package for adding advanced haptic feedback to your
 
 ## Installation
 
-Add this package to your Unity project using the Unity Package Manager (UPM).
+The package is on [OpenUPM](https://openupm.com/packages/io.hapticlabs.unityplayer/). With the [OpenUPM CLI](https://openupm.com/docs/getting-started-cli.html), run this in your project's folder:
+
+```sh
+openupm add io.hapticlabs.unityplayer
+```
+
+Or add the registry by hand:
+
+1. In **Edit > Project Settings > Package Manager**, add a scoped registry with the name `package.openupm.com`, the URL `https://package.openupm.com` and the scopes `io.hapticlabs.unityplayer` and `com.google.external-dependency-manager`.
+2. In **Window > Package Manager**, choose **My Registries**, select **Hapticlabs Player** and click **Install**.
+
+Adding the package by its git URL fails: it depends on Google's External Dependency Manager, which adds the Android libraries to your build and is on OpenUPM, not on Unity's own registry.
+
+The package needs Unity 2019.3 or later, and Android builds have to target API level 36 or later.
 
 ## Usage
 
@@ -32,11 +45,12 @@ You can directly interface with the `HapticlabsService` API for full control: pl
 
 - Import sample scenes from the Package Manager window under the Hapticlabs Player package.
 - Follow the instructions in each sample's README for setup (including copying StreamingAssets if required).
+- The Buttons sample's `sintel.mp4` is 0:25 to 0:31 of the [Sintel trailer](https://durian.blender.org/), © copyright Blender Foundation | durian.blender.org, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It's scaled down to 640×360 and faded in and out.
 
 ## Documentation
 
 - See the [Documentation](Documentation/) folder for API details and advanced usage.
-- Visit [hapticlabs.io/mobile](https://hapticlabs.io/mobile) for the latest guides and resources.
+- Visit [docs.hapticlabs.io](https://docs.hapticlabs.io/mobile/unity/) for the guide to exporting haptics from Hapticlabs Studio and playing them in Unity.
 
 ## Support
 

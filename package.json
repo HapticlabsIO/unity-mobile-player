@@ -2,7 +2,17 @@
   "name": "io.hapticlabs.unityplayer",
   "version": "0.3.0",
   "displayName": "Hapticlabs Player",
-  "description": "Play rich, custom haptic effects, designed in Hapticlabs Studio, on mobile devices.",
+  "description": "Play AHAP haptics on iOS and Android, in sync with audio and video. Design them in Hapticlabs Studio, or bring your own .ahap files.",
+  "keywords": [
+    "haptics",
+    "haptic feedback",
+    "vibration",
+    "ahap",
+    "core haptics",
+    "ios",
+    "android",
+    "mobile"
+  ],
   "unity": "2019.3",
   "samples": [
     {
