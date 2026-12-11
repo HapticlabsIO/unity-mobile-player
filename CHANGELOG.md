@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-11
+
+- Buttons sample: the Button haptic has a new sound of our own, `Button.wav`, which `iOSSamples/Button.ahap` links and `AndroidSamples/Button.hac` contains. If you copied the sample's files into `Assets/StreamingAssets`, copy them again and delete `4bab56049a1248eeac8397f6c3f850e9short.wav`
+
 ## [0.3.0] - 2026-12-07
 
 - AHAP files play on Android too, through `PlayAHAP`, with the AHAP files their description lists and the audio files they reference. Vibration XML files play on Android through `PlayAndroidXML`. Both platforms play through the haptics engine (HapticlabsIO/android-haptics-engine and swift-haptics-engine), which mixes the files playing together and caches what it renders
